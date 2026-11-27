@@ -6,6 +6,8 @@ node_modules/
 # Expo
 .expo/
 dist/
+.expo-ui-build/
+.expo-ui-android-build/
 web-build/
 expo-env.d.ts
 
@@ -31,7 +33,15 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+server/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+service-account*.json
+*-firebase-adminsdk-*.json
+firebase-adminsdk*.json
 
 # typescript
 *.tsbuildinfo

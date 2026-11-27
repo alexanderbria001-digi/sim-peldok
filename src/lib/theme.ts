@@ -1,0 +1,31 @@
+export const colors = {
+  page: '#FFFFFF',
+  surface: '#FFFFFF',
+  surfaceMuted: '#F4F8FF',
+  accent: '#00684A',
+  accentBright: '#70E1B7',
+  accentSoft: '#E8F7F1',
+  blue: '#1769E0',
+  blueDeep: '#1552B4',
+  blueBright: '#2F80ED',
+  blueSoft: '#EEF5FF',
+  blueLine: '#C9DBF5',
+  ink: '#001E2B',
+  inkSoft: '#294653',
+  muted: '#5F7177',
+  mutedSoft: '#84949A',
+  line: '#DCE6F2',
+  success: '#28745B',
+  successSoft: '#EAF5EF',
+  warning: '#805C17',
+  warningSoft: '#FFF7E8',
+  danger: '#A4544C',
+  dangerSoft: '#FBF0EE',
+} as const;
+
+export const layout = {
+  pageGutter: 20,
+  touchTarget: 44,
+  radius: 8,
+  radiusSmall: 6,
+} as const;

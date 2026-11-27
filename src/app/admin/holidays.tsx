@@ -1,0 +1,51 @@
+import { colors } from '../../lib/theme';
+import { useCallback, useState } from 'react';
+import { Link, useFocusEffect } from 'expo-router';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AppText as Text, AppTextInput as TextInput } from '../../components/app-text';
+import { DatePickerField } from '../../components/date-picker-field';
+import { apiRequest } from '../../lib/remote/api';
+import { useSession } from '../../lib/session';
+
+type Holiday = { date: string; name: string; kind: string; source: string; updated_at?: string };
+
+export default function AdminHolidaysScreen() {
+  const { token } = useSession(); const [year, setYear] = useState(String(new Date().getFullYear())); const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [date, setDate] = useState(''); const [name, setName] = useState(''); const [kind, setKind] = useState<'national' | 'closure'>('national');
+  const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
+  const refresh = useCallback(async () => {
+    if (!/^\d{4}$/.test(year)) { setMessage('Masukkan tahun 4 digit.'); setLoading(false); return; }
+    try { const result = await apiRequest<{ holidays: Holiday[]; seedSource: string }>(`/api/admin/holidays?year=${year}`, { token }); setHolidays(result.holidays); setMessage(result.seedSource); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Kalender belum dapat dimuat.'); }
+    finally { setLoading(false); }
+  }, [token, year]);
+  useFocusEffect(useCallback(() => { setLoading(true); void refresh(); }, [refresh]));
+  const add = async () => {
+    setBusy(true);
+    try { await apiRequest('/api/admin/holidays', { method: 'PUT', token, body: { date, name, kind } }); setDate(''); setName(''); setMessage('Kalender hari kerja berhasil diperbarui.'); await refresh(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Hari libur belum berhasil disimpan.'); }
+    finally { setBusy(false); }
+  };
+  const remove = async (item: Holiday) => {
+    setBusy(true);
+    try { await apiRequest(`/api/admin/holidays/${item.date}`, { method: 'DELETE', token }); setMessage('Hari libur dihapus. Tenggat draft akan dihitung ulang pada sinkronisasi berikutnya.'); await refresh(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Hari libur belum berhasil dihapus.'); }
+    finally { setBusy(false); }
+  };
+  return <ScrollView contentContainerStyle={styles.page}>
+    <Link href="/admin" asChild><Pressable style={styles.back}><Text style={styles.backText}>← Kembali ke ruang admin</Text></Pressable></Link>
+    <Text style={styles.kicker}>KALENDER KERJA</Text><Text style={styles.title}>Hari libur dan tenggat draft</Text><Text style={styles.subtitle}>Tenggat tiga hari kerja melewati Sabtu, Minggu, dan tanggal dalam kalender ini. Tanggal kalender nasional awal mengikuti SKB resmi; admin dapat menambahkan atau mengoreksi tanggal.</Text>
+    {message ? <View style={styles.notice}><Text style={styles.noticeText}>{message}</Text></View> : null}
+    <View style={[styles.card, styles.yearCard]}><Text style={styles.sectionTitle}>Tahun kalender</Text><View style={styles.yearRow}><TextInput value={year} onChangeText={setYear} keyboardType="number-pad" maxLength={4} style={styles.yearInput} /><Pressable onPress={() => { setLoading(true); void refresh(); }} style={styles.button}><Text style={styles.buttonText}>Tampilkan</Text></Pressable></View></View>
+    <View style={[styles.card, styles.addCard]}><Text style={styles.sectionTitle}>Tambahkan hari non-kerja</Text><Text style={styles.hint}>Pilih tanggal pada kalender. “Libur nasional” sudah terpasang dari kalender resmi; “Penutupan kantor” menandai hari lain kantor tidak beroperasi.</Text>
+      <View style={styles.kindRow}><Pressable onPress={() => setKind('national')} style={[styles.kindOption, kind === 'national' && styles.kindActive]}><Text style={[styles.kindText, kind === 'national' && styles.kindTextActive]}>Libur nasional</Text></Pressable><Pressable onPress={() => setKind('closure')} style={[styles.kindOption, kind === 'closure' && styles.kindActive]}><Text style={[styles.kindText, kind === 'closure' && styles.kindTextActive]}>Penutupan kantor</Text></Pressable></View>
+      <View style={styles.formRow}><View style={styles.dateFieldWrap}><Text style={styles.formLabel}>Tanggal</Text><DatePickerField value={date} onChangeText={setDate} accessibilityLabel="Tanggal hari non-kerja" format="iso" /></View><View style={styles.nameFieldWrap}><Text style={styles.formLabel}>Nama hari non-kerja</Text><TextInput value={name} onChangeText={setName} placeholder="Contoh: Libur bersama" style={styles.formInput} /></View></View>
+      <Pressable disabled={busy || !date || !name} onPress={() => void add()} style={[styles.button, (busy || !date || !name) && styles.disabled]}><Text style={styles.buttonText}>{busy ? 'Menyimpan…' : 'Simpan kalender'}</Text></Pressable>
+    </View>
+    <View style={[styles.card, styles.holidayListCard]}><Text style={styles.sectionTitle}>Tanggal tercatat · {holidays.length}</Text>
+      {loading ? <ActivityIndicator color={colors.accent} /> : holidays.length === 0 ? <Text style={styles.hint}>Belum ada tanggal untuk tahun ini.</Text> : holidays.map((holiday) => <View key={holiday.date} style={styles.holidayRow}><View style={{ flex: 1 }}><Text style={styles.holidayDate}>{holiday.date}</Text><Text style={styles.holidayName}>{holiday.name}</Text><Text style={styles.hint}>{holiday.kind === 'closure' ? 'Penutupan kantor' : 'Libur nasional'} · {holiday.source}</Text></View><Pressable disabled={busy} onPress={() => void remove(holiday)} style={styles.removeButton}><Text style={styles.removeText}>Hapus</Text></Pressable></View>)}
+    </View>
+  </ScrollView>;
+}
+
+const styles = StyleSheet.create({ page: { paddingHorizontal: 10, paddingTop: 10, paddingBottom: 45, width: '100%', maxWidth: 1100, alignSelf: 'center' }, back: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 12 }, backText: { color: colors.blue, fontSize: 13, fontWeight: '500' }, kicker: { color: colors.blueDeep, fontSize: 12, letterSpacing: 0.3, fontWeight: '600' }, title: { color: colors.ink, fontSize: 30, lineHeight: 36, fontWeight: '500', marginTop: 5 }, subtitle: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 6, marginBottom: 18, maxWidth: 840 }, notice: { backgroundColor: colors.successSoft, padding: 12, borderRadius: 6, marginBottom: 12 }, noticeText: { color: colors.success, fontSize: 12 }, card: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.line, borderRadius: 8, padding: 16, marginBottom: 11 }, yearCard: { borderTopWidth: 4, borderTopColor: colors.blue }, addCard: { borderTopWidth: 4, borderTopColor: colors.accent }, holidayListCard: { borderTopWidth: 4, borderTopColor: colors.inkSoft }, sectionTitle: { color: colors.inkSoft, fontSize: 16, fontWeight: '500' }, hint: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 5 }, yearRow: { flexDirection: 'row', gap: 8, marginTop: 9 }, yearInput: { width: 105, minHeight: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 10, color: colors.inkSoft }, button: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', backgroundColor: colors.accent, borderRadius: 6, paddingHorizontal: 14, marginTop: 10 }, buttonText: { color: colors.surface, fontSize: 12, fontWeight: '500' }, kindRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 }, kindOption: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 12 }, kindActive: { backgroundColor: colors.blueSoft, borderColor: colors.blue }, kindText: { color: colors.muted, fontSize: 11 }, kindTextActive: { color: colors.blueDeep, fontWeight: '500' }, formRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }, dateFieldWrap: { flexGrow: 1, flexBasis: 170, gap: 5 }, nameFieldWrap: { flexGrow: 2, flexBasis: 170, gap: 5 }, formLabel: { color: colors.inkSoft, fontSize: 13, fontWeight: '500' }, formInput: { minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 12, color: colors.inkSoft, fontSize: 14 }, disabled: { opacity: 0.5 }, holidayRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10, borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 9, marginTop: 6 }, holidayDate: { color: colors.blueDeep, fontSize: 14, fontWeight: '500' }, holidayName: { color: colors.inkSoft, fontSize: 14, marginTop: 3 }, removeButton: { minHeight: 44, minWidth: 56, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 6, paddingHorizontal: 9 }, removeText: { color: colors.danger, fontSize: 11, fontWeight: '500' } });

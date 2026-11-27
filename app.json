@@ -10,6 +10,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "id.go.bpsmerangin.simpel",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -19,7 +20,27 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
+      "output": "server",
       "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "headers": {
+            "Cross-Origin-Embedder-Policy": "credentialless",
+            "Cross-Origin-Opener-Policy": "same-origin"
+          }
+        }
+      ],
+      "expo-sqlite",
+      "expo-sharing",
+      "expo-secure-store",
+      "expo-font"
+    ],
+    "scheme": "simpel",
+    "experiments": {
+      "typedRoutes": true
     }
   }
 }
