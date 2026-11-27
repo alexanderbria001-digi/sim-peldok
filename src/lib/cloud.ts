@@ -456,6 +456,21 @@ export async function requestDraftRestore(id: string, actor: SessionUser) {
   return 'Permintaan pemunculan draft sudah dikirim kepada admin kantor.';
 }
 
+export async function hideOwnedDraft(id: string, actor: SessionUser) {
+  assertConfigured();
+  const draftRef = doc(db, 'drafts', id);
+  const existing = await getDocFromServer(draftRef);
+  if (!existing.exists() || existing.get('owner_user_id') !== actor.id) throw new Error('Draft tidak ditemukan di akun Anda.');
+  if (existing.get('hidden')) return;
+
+  const now = timestamp();
+  const auditRef = newAuditRef();
+  const batch = writeBatch(db);
+  batch.update(draftRef, { hidden: true, hidden_at: now, restore_requested: false, updated_at: now, last_audit_id: auditRef.id });
+  batch.set(auditRef, auditData(actor, 'draft.hidden_by_owner', 'draft', id, ['hidden'], now));
+  await batch.commit();
+}
+
 export async function restoreAdminDraft(id: string, actor: SessionUser) {
   assertConfigured();
   const draftRef = doc(db, 'drafts', id);

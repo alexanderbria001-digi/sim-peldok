@@ -80,7 +80,7 @@ service cloud.firestore {
           'account.registered', 'account.profile_updated', 'draft.created', 'draft.edited_by_employee',
           'draft.conflict_detected', 'draft.conflict_requeued', 'draft.conflict_kept_server',
           'draft.conflict_kept_client', 'draft.conflict_merged', 'draft.restore_requested',
-          'draft.hidden_after_deadline'
+          'draft.hidden_after_deadline', 'draft.hidden_by_owner'
         ])
         || (role == 'admin' && action in [
           'account.created_by_admin', 'account.activated_by_admin', 'account.deactivated_by_admin',
@@ -88,6 +88,7 @@ service cloud.firestore {
           'draft.conflict_detected', 'draft.conflict_requeued', 'draft.conflict_kept_server',
           'draft.conflict_kept_client', 'draft.conflict_merged', 'draft.restored_by_admin',
           'draft.permanently_deleted_by_admin', 'draft.hidden_after_deadline',
+          'draft.hidden_by_owner',
           'holiday.calendar_updated', 'holiday.calendar_seeded', 'holiday.removed'
         ]);
     }
@@ -208,6 +209,15 @@ service cloud.firestore {
                 && request.resource.data.restored_at == resource.data.restored_at
                 && request.resource.data.updated_by_user_id == resource.data.updated_by_user_id
                 && auditHasAction(request.resource.data.last_audit_id, 'draft.hidden_after_deadline'))
+              || (request.auth.uid == resource.data.owner_user_id
+                && !resource.data.hidden
+                && request.resource.data.hidden == true
+                && request.resource.data.hidden_at is string
+                && request.resource.data.deadline_date == resource.data.deadline_date
+                && request.resource.data.restore_requested == false
+                && request.resource.data.restored_at == resource.data.restored_at
+                && request.resource.data.updated_by_user_id == resource.data.updated_by_user_id
+                && auditHasAction(request.resource.data.last_audit_id, 'draft.hidden_by_owner'))
               || (!adminUser()
                 && resource.data.hidden
                 && request.resource.data.hidden == true

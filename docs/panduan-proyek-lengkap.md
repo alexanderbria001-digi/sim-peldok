@@ -47,7 +47,7 @@ Tidak ada server API SIMPEL, Cloud Run, Firebase Admin SDK, service account, ata
 
 | Peran | Kemampuan |
 |---|---|
-| Pegawai | Mendaftar, memverifikasi email, menunggu aktivasi, mengelola profil, membuat/mengubah draft sendiri, mengekspor laporan lengkap, meminta pemulihan draft tersembunyi, dan meninjau konfliknya. |
+| Pegawai | Mendaftar, memverifikasi email, menunggu aktivasi, mengelola profil, membuat/mengubah draft sendiri, menghapus draft dari daftar kerja (disimpan untuk admin), mengekspor laporan lengkap, meminta pemulihan draft tersembunyi, dan meninjau konfliknya. |
 | Admin | Semua kemampuan pegawai untuk akunnya sendiri; melihat draft pegawai; membuat, mengaktifkan, dan menonaktifkan akun; mengirim tautan reset; mengubah, mengekspor, memulihkan, dan menghapus draft; melihat audit; mengelola kalender. |
 
 Akun pembuat draft tetap berbeda dari pegawai yang identitasnya tercantum di laporan. Nama, NIP, dan jabatan dokumen dapat diisi manual. Admin dapat membantu draft pegawai; aktor dan perannya tercatat pada versi dan audit.
@@ -89,6 +89,7 @@ Kegiatan diurutkan dan dikelompokkan per tanggal saat ekspor. Setiap tanggal han
 5. Jika versi berubah di perangkat lain atau oleh admin, kedua isi disimpan sebagai konflik; aplikasi tidak menimpa versi terbaru secara diam-diam.
 6. Konflik dapat diselesaikan dengan memilih versi Firestore, versi perangkat, atau menyimpan hasil gabungan. Konflik terbuka menonaktifkan ekspor.
 7. Admin boleh mengubah draft pegawai. Versi mencatat UID serta peran pelaku.
+8. Pegawai dapat menghapus draft dari daftar kerja setelah sinkronisasi berhasil. Draft ditandai tersembunyi dan dicatat di audit; admin tetap dapat melihat, memunculkan kembali, atau menghapusnya secara permanen.
 
 ### Aturan tiga hari kerja
 
@@ -96,6 +97,7 @@ Kegiatan diurutkan dan dikelompokkan per tanggal saat ekspor. Setiap tanggal han
 - Sabtu, Minggu, hari libur nasional, dan penutupan kantor yang tercatat tidak dihitung.
 - Setelah tenggat lewat, draft disembunyikan dari daftar pegawai dan tetap tersedia bagi admin.
 - Draft tersembunyi tetap ada sampai admin memulihkan atau menghapusnya.
+- Pegawai dapat menyembunyikan draft sendiri lebih awal dari daftar kerja; ini tidak menghapus salinan Firestore.
 - Pegawai dapat meminta pemulihan; admin memutuskan apakah draft ditampilkan kembali.
 - Draft selesai setelah semua isian wajib valid dan sekurangnya satu rincian kegiatan tersedia.
 - Kalender awal di repository mencakup 2026–2027. Admin dapat memperbarui kalender.

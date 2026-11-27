@@ -1,13 +1,14 @@
 import { colors } from '../lib/theme';
 import { useCallback, useState } from 'react';
 import { Link, useFocusEffect, useRouter } from 'expo-router';
-import { ScrollView, StyleSheet, Pressable, View, useWindowDimensions } from 'react-native';
+import { Alert, Platform, ScrollView, StyleSheet, Pressable, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { useSQLiteContext } from 'expo-sqlite';
-import { getDrafts, getLocalConflicts, getProfile, getSyncMetas } from '../lib/local/sqlite';
+import { getDrafts, getLocalConflicts, getProfile, getSyncMeta, getSyncMetas, removeDraft } from '../lib/local/sqlite';
 import { formatDate, isComplete, tripDays, type EmployeeProfile, type ReportDraft } from '../lib/report';
 import { useSession } from '../lib/session';
 import { synchronizeDrafts } from '../lib/sync';
+import { firebaseErrorMessage, hideOwnedDraft } from '../lib/cloud';
 
 const documentTypes = [
   {
@@ -53,6 +54,9 @@ function EmployeeDashboard() {
   const [syncMessage, setSyncMessage] = useState('Belum disinkronkan');
   const [conflictCount, setConflictCount] = useState(0);
   const [activeDocumentIndex, setActiveDocumentIndex] = useState(0);
+  const [busyDraftId, setBusyDraftId] = useState('');
+  const [draftActionMessage, setDraftActionMessage] = useState('');
+  const [draftActionIsError, setDraftActionIsError] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!session.user) return;
@@ -74,6 +78,39 @@ function EmployeeDashboard() {
     setSyncing(false);
   }, [database, session.user]);
   useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
+
+  const hideDraftFromWorkspace = useCallback(async (draft: ReportDraft) => {
+    if (!session.user) return;
+    setBusyDraftId(draft.id);
+    setDraftActionMessage('');
+    setDraftActionIsError(false);
+    try {
+      await synchronizeDrafts(database, session.user);
+      const meta = await getSyncMeta(database, draft.id);
+      if (meta?.syncState === 'conflict') throw new Error('Selesaikan konflik versi draft ini sebelum menghapusnya dari daftar.');
+      await hideOwnedDraft(draft.id, session.user);
+      await removeDraft(database, draft.id);
+      setDrafts((current) => current.filter((item) => item.id !== draft.id));
+      setDraftActionMessage('Draft dihapus dari daftar Anda. Admin kantor masih dapat melihatnya.');
+    } catch (error) {
+      setDraftActionMessage(firebaseErrorMessage(error));
+      setDraftActionIsError(true);
+    } finally {
+      setBusyDraftId('');
+    }
+  }, [database, session.user]);
+
+  const confirmHideDraft = (draft: ReportDraft) => {
+    const message = `Draft ${draft.employeeName || 'ini'} akan dihapus dari daftar Anda. Admin kantor tetap dapat melihatnya dan dapat memunculkannya kembali.`;
+    if (Platform.OS === 'web') {
+      if (globalThis.confirm(message)) void hideDraftFromWorkspace(draft);
+      return;
+    }
+    Alert.alert('Hapus draft dari daftar?', message, [
+      { text: 'Batal', style: 'cancel' },
+      { text: 'Hapus draft', style: 'destructive', onPress: () => void hideDraftFromWorkspace(draft) },
+    ]);
+  };
 
   const ready = drafts.filter(isComplete).length;
   const incomplete = drafts.length - ready;
@@ -219,6 +256,7 @@ function EmployeeDashboard() {
           <Pressable style={styles.workspaceAction} onPress={() => router.push('/restore-requests')}><Text style={styles.workspaceActionText}>Draft tersembunyi</Text></Pressable>
           {conflictCount > 0 && <Pressable style={styles.conflictAction} onPress={() => router.push('/conflicts')}><Text style={styles.conflictActionText}>{conflictCount} konflik</Text></Pressable>}
         </View>
+        {draftActionMessage ? <View style={[styles.draftActionNotice, draftActionIsError && styles.draftActionNoticeError]}><Text style={[styles.draftActionNoticeText, draftActionIsError && styles.draftActionNoticeErrorText]}>{draftActionMessage}</Text></View> : null}
 
         {incomplete > 0 && <View style={styles.reminder}><View style={styles.reminderIcon}><Text style={styles.reminderIconText}>!</Text></View><View style={{ flex: 1 }}><Text style={styles.reminderTitle}>Ada {incomplete} draft yang belum selesai</Text><Text style={styles.reminderText}>Lengkapi isian wajib dan minimal satu rincian kegiatan sebelum ekspor.</Text></View></View>}
 
@@ -241,7 +279,19 @@ function EmployeeDashboard() {
                 <View style={[styles.statusTag, complete ? styles.completeTag : styles.incompleteTag]}><Text style={[styles.statusTagText, complete ? styles.completeTagText : styles.incompleteTagText]}>{complete ? 'Siap ekspor' : 'Belum selesai'}</Text></View>
                 <Text style={styles.draftArrow}>Buka</Text>
               </Pressable>
-              <View style={styles.draftFoot}><Text style={styles.updatedText}>Disimpan {new Date(draft.updatedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</Text></View>
+              <View style={[styles.draftFoot, styles.draftFootActions]}>
+                <Text style={styles.updatedText}>Disimpan {new Date(draft.updatedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Hapus draft ${draft.employeeName || 'tanpa nama'} dari daftar Anda`}
+                  accessibilityHint="Draft tetap dapat dilihat oleh admin kantor."
+                  disabled={busyDraftId !== '' || syncing}
+                  style={[styles.removeDraftButton, (busyDraftId !== '' || syncing) && styles.removeDraftButtonDisabled]}
+                  onPress={() => confirmHideDraft(draft)}
+                >
+                  <Text style={styles.removeDraftButtonText}>{busyDraftId === draft.id ? 'Menghapus…' : 'Hapus draft'}</Text>
+                </Pressable>
+              </View>
             </View>;
           })}
         </View>}
@@ -293,5 +343,13 @@ const styles = StyleSheet.create({
   emptyCard: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.line, borderRadius: 8, alignItems: 'center', paddingHorizontal: 20, paddingVertical: 25 }, emptyIcon: { width: 46, height: 46, borderRadius: 6, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' }, emptyIconText: { color: colors.accent, fontSize: 13, fontWeight: '600' }, emptyTitle: { color: colors.inkSoft, fontSize: 14, fontWeight: '500', marginTop: 12 }, emptyText: { color: colors.mutedSoft, fontSize: 12, lineHeight: 17, textAlign: 'center', maxWidth: 350, marginTop: 5 }, secondaryButton: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: colors.accent, borderRadius: 6, paddingHorizontal: 14, marginTop: 15 }, secondaryButtonText: { color: colors.accent, fontWeight: '500', fontSize: 12 },
   draftList: { gap: 10 }, draftCard: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 2, borderRadius: 8, paddingHorizontal: 12, paddingTop: 11, paddingBottom: 9 }, draftMain: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 11 }, draftIcon: { width: 37, height: 37, borderRadius: 4, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center' }, draftIconText: { color: colors.mutedSoft, fontSize: 10, fontWeight: '600' }, draftIconComplete: { backgroundColor: colors.accentSoft }, draftIconTextComplete: { color: colors.accent }, draftDetails: { flex: 1 }, draftName: { color: colors.inkSoft, fontWeight: '500', fontSize: 13 }, draftMeta: { color: colors.mutedSoft, fontSize: 12, marginTop: 4 }, statusTag: { borderRadius: 4, paddingVertical: 5, paddingHorizontal: 8 }, incompleteTag: { backgroundColor: colors.warningSoft }, completeTag: { backgroundColor: colors.successSoft }, statusTagText: { fontSize: 11, fontWeight: '500' }, incompleteTagText: { color: colors.warning }, completeTagText: { color: colors.success }, draftArrow: { color: colors.accent, fontSize: 12, fontWeight: '500', marginLeft: 2 }, draftFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', borderTopWidth: 1, borderTopColor: colors.line, marginTop: 9, paddingTop: 8, paddingLeft: 48 }, updatedText: { color: colors.mutedSoft, fontSize: 11 },
   footerNote: { marginTop: 16, alignItems: 'center' }, footerNoteText: { color: colors.mutedSoft, fontSize: 11 },
+  draftFootActions: { justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
+  removeDraftButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 6, paddingHorizontal: 11 },
+  removeDraftButtonDisabled: { opacity: 0.55 },
+  removeDraftButtonText: { color: colors.danger, fontSize: 11, fontWeight: '500' },
+  draftActionNotice: { borderLeftWidth: 3, borderLeftColor: colors.blue, backgroundColor: colors.blueSoft, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12 },
+  draftActionNoticeText: { color: colors.blueDeep, fontSize: 12, lineHeight: 17 },
+  draftActionNoticeError: { borderLeftColor: colors.danger, backgroundColor: colors.dangerSoft },
+  draftActionNoticeErrorText: { color: colors.danger },
   workspaceActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 11 }, workspaceAction: { minHeight: 44, justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 11 }, workspaceActionText: { color: colors.muted, fontSize: 12, fontWeight: '500' }, conflictAction: { minHeight: 44, justifyContent: 'center', backgroundColor: colors.warningSoft, borderColor: colors.warningSoft, borderWidth: 1, borderRadius: 6, paddingHorizontal: 11 }, conflictActionText: { color: colors.warning, fontSize: 12, fontWeight: '500' },
 });

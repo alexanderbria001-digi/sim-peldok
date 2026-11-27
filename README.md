@@ -54,9 +54,11 @@ SIMPEL menyimpan perubahan terlebih dahulu pada SQLite. Saat online, sinkronisas
 
 Draft belum lengkap disembunyikan dari daftar pegawai setelah tiga hari kerja dari akhir perjalanan, dengan mengecualikan akhir pekan, libur nasional, dan penutupan kantor yang tercatat. Karena tidak ada server atau pekerjaan terjadwal, pemeriksaan batas waktu berjalan saat aplikasi dibuka dan tersambung ke Firestore. Admin tetap dapat melihat draft tersembunyi, memunculkannya kembali, atau menghapusnya.
 
+Pegawai juga dapat menghapus draft dari daftar kerjanya sendiri. Tindakan ini memerlukan koneksi internet, dicatat di audit, dan hanya menyembunyikan draft dari pegawai; admin tetap dapat melihat, memunculkan kembali, atau menghapusnya secara permanen. Draft yang belum disinkronkan atau sedang konflik tidak akan dihapus dari daftar.
+
 ## Keamanan dan batas rancangan langsung ke Firebase
 
-- `firestore.rules` membatasi draft ke pemiliknya dan admin; pengguna biasa tidak dapat mengganti peran, status aktif, atau username sendiri.
+- `firestore.rules` membatasi draft ke pemiliknya dan admin; pegawai hanya dapat menyembunyikan draft miliknya sendiri. Pengguna biasa tidak dapat mengganti peran, status aktif, atau username sendiri.
 - Kata sandi hanya ditangani Firebase Authentication. Aplikasi tidak menyimpan kata sandi dalam Firestore.
 - SIMPEL menulis catatan perubahan bersama transaksi yang mengubah data, dan aturan memeriksa identitas serta peran pelakunya. Karena penulisan dilakukan dari aplikasi, catatan ini bukan log forensik yang dijamin oleh server milik SIMPEL. Kebutuhan log yang tidak dapat diubah atau proses terjadwal membutuhkan komponen backend tepercaya.
 - Perubahan admin membutuhkan koneksi internet. Ketika offline, draft lokal tetap bisa dibuka dan diedit, tetapi belum dapat mengubah akun, kalender, atau draft bersama.

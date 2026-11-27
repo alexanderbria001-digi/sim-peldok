@@ -88,6 +88,8 @@ SQLite dipertahankan sebagai ruang kerja offline dan antrean SIMPEL. Sinkronisas
 
 Tenggat dihitung tiga hari kerja setelah tanggal akhir perjalanan. Sabtu, Minggu, libur nasional, dan penutupan kantor yang tercatat tidak dihitung. Ketika aplikasi terbuka online, klien menghitung tenggat lalu menandai draft belum lengkap sebagai tersembunyi. Admin dapat melihat semua draft tersembunyi, memunculkannya kembali atas permintaan pegawai, atau menghapusnya.
 
+Pegawai dapat menyembunyikan draft miliknya sendiri dari daftar kerja saat online. Aksi ini disertai catatan audit dan mempertahankan data untuk ditinjau admin; admin tetap dapat memulihkan atau menghapus draft secara permanen. Draft lokal yang belum tersinkron dan draft yang berkonflik tidak disembunyikan sampai sinkronisasi berhasil.
+
 Karena tidak ada server atau fungsi terjadwal, penyembunyian tidak dijalankan tepat tengah malam ketika semua pengguna sedang offline. Proses berlangsung pada sinkronisasi berikutnya. Ini sesuai pola pengingat yang dipilih untuk MVP, yaitu ketika pengguna membuka aplikasi.
 
 ## Audit dan batas kepercayaan
