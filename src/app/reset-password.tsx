@@ -4,8 +4,7 @@ import { Link, useLocalSearchParams } from 'expo-router';
 import { Pressable } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { AuthButton, AuthField, AuthFrame, AuthMessage } from '../components/auth';
-import { ApiError } from '../lib/remote/api';
-import { useSession } from '../lib/session';
+import { firebaseErrorMessage, useSession } from '../lib/session';
 
 export default function ResetPasswordScreen() {
   const { oobCode } = useLocalSearchParams<{ oobCode?: string }>(); const { resetPassword } = useSession();
@@ -13,7 +12,7 @@ export default function ResetPasswordScreen() {
   const submit = async () => {
     setBusy(true); setError(false);
     try { const result = await resetPassword(String(oobCode || ''), password); setMessage(result.message); }
-    catch (reason) { setMessage(reason instanceof ApiError ? reason.message : 'Kata sandi belum berhasil diubah.'); setError(true); }
+    catch (reason) { setMessage(firebaseErrorMessage(reason)); setError(true); }
     finally { setBusy(false); }
   };
   return <AuthFrame eyebrow="PEMULIHAN AKUN" title="Buat kata sandi baru" description="Kata sandi minimal 12 karakter.">

@@ -1,28 +1,26 @@
 import { colors } from '../lib/theme';
 import { useState } from 'react';
-import { Link, useRouter } from 'expo-router';
+import { Link } from 'expo-router';
 import { Pressable, StyleSheet } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { AuthButton, AuthField, AuthFrame, AuthMessage } from '../components/auth';
-import { ApiError } from '../lib/remote/api';
-import { useSession } from '../lib/session';
+import { firebaseErrorMessage, useSession } from '../lib/session';
 
 export default function RegisterScreen() {
-  const { register } = useSession(); const router = useRouter();
+  const { register } = useSession();
   const [fields, setFields] = useState({ username: '', email: '', name: '', nip: '-', position: '', password: '' });
-  const [message, setMessage] = useState(''); const [developmentLink, setDevelopmentLink] = useState(''); const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
   const update = (key: keyof typeof fields, value: string) => setFields((current) => ({ ...current, [key]: value }));
   const submit = async () => {
-    setBusy(true); setMessage(''); setDevelopmentLink('');
+    setBusy(true); setMessage('');
     try {
       const result = await register(fields);
-      setMessage(result.message); setDevelopmentLink(result.developmentLink || '');
-    } catch (reason) { setMessage(reason instanceof ApiError ? reason.message : 'Pendaftaran belum berhasil.'); }
+      setMessage(result.message);
+    } catch (reason) { setMessage(firebaseErrorMessage(reason)); }
     finally { setBusy(false); }
   };
   return <AuthFrame eyebrow="PENDAFTARAN PEGAWAI" title="Buat akun SIMPEL" description="Email perlu diverifikasi dan akun menunggu aktivasi admin kantor.">
-    {message ? <AuthMessage kind={developmentLink ? 'success' : 'info'}>{message}</AuthMessage> : null}
-    {developmentLink ? <><AuthMessage kind="info">Mode lokal: tautan verifikasi siap dibuka.</AuthMessage><Pressable style={styles.localLink} onPress={() => router.push({ pathname: '/verify-email', params: { oobCode: new URL(developmentLink).searchParams.get('oobCode') || '' } })}><Text style={styles.link}>Buka verifikasi lokal</Text></Pressable></> : null}
+    {message ? <AuthMessage kind="info">{message}</AuthMessage> : null}
     <AuthField label="Username unik" placeholder="contoh: nama.pegawai" value={fields.username} onChangeText={(value) => update('username', value)} autoComplete="username" />
     <AuthField label="Email pemulihan" placeholder="nama@kantor.go.id" value={fields.email} onChangeText={(value) => update('email', value)} keyboardType="email-address" autoComplete="email" />
     <AuthField label="Nama lengkap" placeholder="Nama pegawai" value={fields.name} onChangeText={(value) => update('name', value)} autoComplete="name" />

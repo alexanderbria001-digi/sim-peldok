@@ -4,8 +4,7 @@ import { Link, useLocalSearchParams } from 'expo-router';
 import { Pressable } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { AuthButton, AuthFrame, AuthMessage } from '../components/auth';
-import { ApiError } from '../lib/remote/api';
-import { useSession } from '../lib/session';
+import { firebaseErrorMessage, useSession } from '../lib/session';
 
 export default function VerifyEmailScreen() {
   const params = useLocalSearchParams<{ oobCode?: string }>();
@@ -17,7 +16,7 @@ export default function VerifyEmailScreen() {
     if (!params.oobCode) { setMessage('Tautan verifikasi tidak lengkap. Buka tautan dari email SIMPEL.'); setError(true); return; }
     setBusy(true); setError(false);
     try { const result = await verifyEmail(String(params.oobCode)); setMessage(result.message); }
-    catch (reason) { setMessage(reason instanceof ApiError ? reason.message : 'Verifikasi email belum berhasil.'); setError(true); }
+    catch (reason) { setMessage(firebaseErrorMessage(reason)); setError(true); }
     finally { setBusy(false); }
   }, [params.oobCode, verifyEmail]);
   useEffect(() => { const timer = setTimeout(() => { void verify(); }, 0); return () => clearTimeout(timer); }, [verify]);

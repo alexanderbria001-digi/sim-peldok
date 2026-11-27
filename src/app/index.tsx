@@ -59,7 +59,7 @@ function EmployeeDashboard() {
     setSyncing(true);
     let message = 'Sinkronisasi…';
     try {
-      const result = await synchronizeDrafts(database, session.user, session.token);
+      const result = await synchronizeDrafts(database, session.user);
       message = result.conflicts ? `${result.conflicts} konflik perlu ditinjau` : 'Tersinkron ke akun';
     } catch {
       message = 'Offline · perubahan tersimpan di perangkat';
@@ -72,7 +72,7 @@ function EmployeeDashboard() {
     setConflictCount(conflicts.length);
     setSyncMessage(message);
     setSyncing(false);
-  }, [database, session.token, session.user]);
+  }, [database, session.user]);
   useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
 
   const ready = drafts.filter(isComplete).length;

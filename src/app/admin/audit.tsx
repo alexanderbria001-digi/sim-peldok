@@ -3,10 +3,9 @@ import { useCallback, useState } from 'react';
 import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText as Text } from '../../components/app-text';
-import { apiRequest } from '../../lib/remote/api';
+import { firebaseErrorMessage, listAuditEntries, type AuditEntry } from '../../lib/cloud';
 import { useSession } from '../../lib/session';
 
-type AuditEntry = { id: number; actor: string; actorName: string; actorRole: 'admin' | 'employee' | 'system'; action: string; entityType: string; entityId: string | null; fields: string[]; createdAt: string };
 const actionLabels: Record<string, string> = {
   'draft.edited_by_admin': 'Admin mengubah draft', 'draft.edited_by_employee': 'Pegawai mengubah draft', 'draft.conflict_detected': 'Konflik versi ditemukan',
   'draft.conflict_merged': 'Konflik digabung', 'draft.conflict_kept_server': 'Versi server dipilih', 'draft.conflict_kept_client': 'Versi perangkat dipilih',
@@ -16,15 +15,15 @@ const actionLabels: Record<string, string> = {
 };
 
 export default function AdminAuditScreen() {
-  const params = useLocalSearchParams<{ draftId?: string }>(); const { token } = useSession();
+  const params = useLocalSearchParams<{ draftId?: string }>(); const session = useSession();
   const [entries, setEntries] = useState<AuditEntry[]>([]); const [loading, setLoading] = useState(true); const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
     try {
-      const result = await apiRequest<{ entries: AuditEntry[] }>(`/api/admin/audit?limit=250`, { token });
-      setEntries(params.draftId ? result.entries.filter((entry) => entry.entityId === params.draftId) : result.entries);
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Catatan perubahan belum dapat dimuat.'); }
+      if (!session.user) return;
+      setEntries(await listAuditEntries(session.user, params.draftId));
+    } catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setLoading(false); }
-  }, [params.draftId, token]);
+  }, [params.draftId, session.user]);
   useFocusEffect(useCallback(() => { setLoading(true); void refresh(); }, [refresh]));
   return <ScrollView contentContainerStyle={styles.page}>
     <Link href="/admin" asChild><Pressable style={styles.back}><Text style={styles.backText}>← Kembali ke ruang admin</Text></Pressable></Link>

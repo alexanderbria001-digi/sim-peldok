@@ -35,7 +35,6 @@
       ],
       "expo-sqlite",
       "expo-sharing",
-      "expo-secure-store",
       "expo-font"
     ],
     "scheme": "simpel",

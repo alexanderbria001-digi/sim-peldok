@@ -13,15 +13,16 @@ export default function ConflictsScreen() {
   const [conflicts, setConflicts] = useState<LocalConflict[]>([]); const [loading, setLoading] = useState(true); const [busyId, setBusyId] = useState(''); const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
     if (session.user && !session.offline) {
-      try { await synchronizeDrafts(database, session.user, session.token); } catch { /* Retain the local conflict copy for offline review. */ }
+      try { await synchronizeDrafts(database, session.user); } catch { /* Retain the local conflict copy for offline review. */ }
     }
     setConflicts(await getLocalConflicts(database, session.user?.role === 'admin' ? undefined : session.user?.id)); setLoading(false);
-  }, [database, session.offline, session.token, session.user]);
+  }, [database, session.offline, session.user]);
   useFocusEffect(useCallback(() => { setLoading(true); void refresh(); }, [refresh]));
 
   const choose = async (conflict: LocalConflict, strategy: 'server' | 'client') => {
+    if (!session.user) return;
     setBusyId(conflict.conflictId); setMessage('');
-    try { await resolveDraftConflict(database, conflict, session.token, strategy); setConflicts(await getLocalConflicts(database, session.user?.role === 'admin' ? undefined : session.user?.id)); }
+    try { await resolveDraftConflict(database, conflict, session.user, strategy); setConflicts(await getLocalConflicts(database, session.user.role === 'admin' ? undefined : session.user.id)); }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Konflik belum berhasil diselesaikan. Sinkronkan ulang lalu coba kembali.'); }
     finally { setBusyId(''); }
   };

@@ -74,7 +74,8 @@ export default function ReportEditorScreen() {
       const conflict = await getDraftConflict(database, String(conflictId), session.user?.role === 'admin' ? undefined : session.user?.id);
       if (!conflict) { setHasConflict(false); setMessage('Konflik sudah ditangani pada perangkat lain. Sinkronkan ulang sebelum melanjutkan.'); return; }
       try {
-        await resolveDraftConflict(database, conflict, session.token, 'merged', draft);
+        if (!session.user) throw new Error('Masuk kembali untuk menyelesaikan konflik.');
+        await resolveDraftConflict(database, conflict, session.user, 'merged', draft);
         const updated = await saveDraft(database, draft, { markDirty: false, ownerUserId: conflict.ownerUserId });
         setHasConflict(false);
         setDraft(updated);
@@ -95,7 +96,7 @@ export default function ReportEditorScreen() {
     setMessage('Draft tersimpan di perangkat ini.');
     if (session.user) {
       try {
-        const result = await synchronizeDrafts(database, session.user, session.token);
+        const result = await synchronizeDrafts(database, session.user);
         if (result.conflicts) { setHasConflict(true); setMessage('Draft aman di perangkat. Konflik versi perlu ditinjau sebelum ekspor.'); }
         else setMessage('Draft tersimpan dan tersinkron ke akun.');
       } catch { setMessage('Draft tersimpan di perangkat. Sinkronisasi akan dicoba lagi saat koneksi tersedia.'); }
@@ -110,7 +111,7 @@ export default function ReportEditorScreen() {
       await saveDraft(database, draft, { ownerUserId: session.user?.role === 'employee' ? session.user.id : undefined });
       if (session.user) {
         try {
-          await synchronizeDrafts(database, session.user, session.token);
+          await synchronizeDrafts(database, session.user);
           const currentMeta = await getSyncMeta(database, draft.id);
           if (currentMeta?.syncState === 'conflict') {
             setHasConflict(true);

@@ -1,8 +1,329 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Aplikasi SIMPEL mengakses Firestore melalui API server.
-    // API menggunakan Firebase Admin SDK dan memeriksa sesi serta peran pengguna.
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function auditPath(auditId) {
+      return /databases/$(database)/documents/auditLog/$(auditId);
+    }
+
+    function profile(uid) {
+      return get(userPath(uid)).data;
+    }
+
+    function activeUser() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && exists(userPath(request.auth.uid))
+        && profile(request.auth.uid).active == true
+        && profile(request.auth.uid).email_verified_at != null;
+    }
+
+    function adminUser() {
+      return activeUser() && profile(request.auth.uid).role == 'admin';
+    }
+
+    function canAccessDraft(draft) {
+      return adminUser() || (activeUser() && draft.owner_user_id == request.auth.uid);
+    }
+
+    function auditMatches(auditId, entityType, entityId) {
+      let path = auditPath(auditId);
+      return auditId is string
+        && existsAfter(path)
+        && getAfter(path).data.actor_user_id == request.auth.uid
+        && getAfter(path).data.actor_role == profile(request.auth.uid).role
+        && getAfter(path).data.entity_type == entityType
+        && getAfter(path).data.entity_id == entityId;
+    }
+
+    function auditHasAction(auditId, action) {
+      return getAfter(auditPath(auditId)).data.action == action;
+    }
+
+    function auditHasAnyAction(auditId, actions) {
+      return getAfter(auditPath(auditId)).data.action in actions;
+    }
+
+    function versionMatches(draftId, draft) {
+      let path = /databases/$(database)/documents/drafts/$(draftId)/versions/$(draft.last_version_id);
+      return draft.last_version_id is string
+        && existsAfter(path)
+        && getAfter(path).data.version == draft.version
+        && getAfter(path).data.data == draft.data
+        && getAfter(path).data.actor_user_id == request.auth.uid
+        && getAfter(path).data.actor_role == profile(request.auth.uid).role;
+    }
+
+    function validDraft(draftId, draft) {
+      return draft.id == draftId
+        && draft.data is map
+        && draft.data.id == draftId
+        && draft.owner_user_id is string
+        && draft.version is int
+        && draft.version > 0
+        && draft.is_complete is bool
+        && draft.hidden is bool
+        && draft.restore_requested is bool
+        && draft.updated_at is string
+        && draft.last_audit_id is string;
+    }
+
+    function auditActionAllowed(action, role) {
+      return (role == 'employee' && action in [
+          'account.registered', 'account.profile_updated', 'draft.created', 'draft.edited_by_employee',
+          'draft.conflict_detected', 'draft.conflict_requeued', 'draft.conflict_kept_server',
+          'draft.conflict_kept_client', 'draft.conflict_merged', 'draft.restore_requested',
+          'draft.hidden_after_deadline'
+        ])
+        || (role == 'admin' && action in [
+          'account.created_by_admin', 'account.activated_by_admin', 'account.deactivated_by_admin',
+          'password.reset_started_by_admin', 'draft.created', 'draft.edited_by_admin',
+          'draft.conflict_detected', 'draft.conflict_requeued', 'draft.conflict_kept_server',
+          'draft.conflict_kept_client', 'draft.conflict_merged', 'draft.restored_by_admin',
+          'draft.permanently_deleted_by_admin', 'draft.hidden_after_deadline',
+          'holiday.calendar_updated', 'holiday.calendar_seeded', 'holiday.removed'
+        ]);
+    }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || adminUser());
+      allow list: if adminUser();
+
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'employee'
+        && request.resource.data.active == false
+        && request.resource.data.email_verified_at == null
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.username is string
+        && request.resource.data.username.matches('^[a-z0-9._-]{3,40}$')
+        && request.resource.data.name is string
+        && request.resource.data.nip is string
+        && request.resource.data.position is string;
+
+      allow update: if (
+          signedIn()
+          && request.auth.uid == uid
+          && request.auth.token.email_verified == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email_verified_at', 'updated_at'])
+          && request.resource.data.email_verified_at is string
+          && request.resource.data.updated_at is string
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.active == resource.data.active
+        )
+        || (
+          signedIn() && request.auth.uid == uid && activeUser()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'nip', 'position', 'updated_at', 'last_audit_id', 'must_reset_password'
+          ])
+          && request.resource.data.username == resource.data.username
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.active == resource.data.active
+          && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['must_reset_password', 'updated_at'])
+              && request.resource.data.must_reset_password == false
+              && resource.data.must_reset_password == true)
+            || (auditMatches(request.resource.data.last_audit_id, 'user', uid)
+              && request.resource.data.name is string
+              && request.resource.data.nip is string
+              && request.resource.data.position is string)
+          )
+        )
+        || (adminUser()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'must_reset_password', 'updated_at', 'last_audit_id'])
+          && request.resource.data.active is bool
+          && request.resource.data.must_reset_password is bool
+          && request.resource.data.updated_at is string
+          && request.resource.data.username == resource.data.username
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.email_verified_at == resource.data.email_verified_at
+          && auditMatches(request.resource.data.last_audit_id, 'user', uid));
+
+      allow delete: if false;
+    }
+
+    match /usernameIndex/{usernameKey} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.username is string
+        && request.resource.data.username.matches('^[a-z0-9._-]{3,40}$')
+        && existsAfter(userPath(request.auth.uid))
+        && getAfter(userPath(request.auth.uid)).data.username == request.resource.data.username;
+      allow update, delete: if false;
+    }
+
+    match /drafts/{draftId} {
+      allow get, list: if canAccessDraft(resource.data);
+
+      allow create: if activeUser()
+        && (request.resource.data.owner_user_id == request.auth.uid || adminUser())
+        && validDraft(draftId, request.resource.data)
+        && request.resource.data.version == 1
+        && request.resource.data.updated_by_user_id == request.auth.uid
+        && request.resource.data.last_version_id == 'v0000000001'
+        && versionMatches(draftId, request.resource.data)
+        && auditMatches(request.resource.data.last_audit_id, 'draft', draftId);
+
+      allow update: if canAccessDraft(resource.data)
+        && validDraft(draftId, request.resource.data)
+        && request.resource.data.owner_user_id == resource.data.owner_user_id
+        && request.resource.data.created_at == resource.data.created_at
+        && auditMatches(request.resource.data.last_audit_id, 'draft', draftId)
+        && (
+          (request.resource.data.version == resource.data.version + 1
+            && (adminUser() || !resource.data.hidden)
+            && request.resource.data.updated_by_user_id == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'data', 'version', 'is_complete', 'trip_end_date', 'deadline_date', 'hidden', 'hidden_at',
+              'restore_requested', 'restored_at', 'updated_by_user_id', 'updated_at', 'last_version_id', 'last_audit_id'
+            ])
+            && auditHasAnyAction(request.resource.data.last_audit_id, adminUser()
+              ? ['draft.edited_by_admin', 'draft.conflict_kept_client', 'draft.conflict_merged']
+              : ['draft.edited_by_employee', 'draft.conflict_kept_client', 'draft.conflict_merged'])
+            && versionMatches(draftId, request.resource.data))
+          || (request.resource.data.version == resource.data.version
+            && request.resource.data.data == resource.data.data
+            && request.resource.data.last_version_id == resource.data.last_version_id
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'deadline_date', 'hidden', 'hidden_at', 'restore_requested', 'restored_at', 'updated_at', 'last_audit_id'
+            ])
+            && (
+              (!resource.data.hidden
+                && request.resource.data.hidden == true
+                && request.resource.data.restore_requested == resource.data.restore_requested
+                && request.resource.data.hidden_at is string
+                && request.resource.data.deadline_date is string
+                && request.resource.data.restored_at == resource.data.restored_at
+                && request.resource.data.updated_by_user_id == resource.data.updated_by_user_id
+                && auditHasAction(request.resource.data.last_audit_id, 'draft.hidden_after_deadline'))
+              || (!adminUser()
+                && resource.data.hidden
+                && request.resource.data.hidden == true
+                && resource.data.restore_requested == false
+                && request.resource.data.restore_requested == true
+                && request.resource.data.hidden_at == resource.data.hidden_at
+                && request.resource.data.restored_at == resource.data.restored_at
+                && request.resource.data.updated_by_user_id == resource.data.updated_by_user_id
+                && auditHasAction(request.resource.data.last_audit_id, 'draft.restore_requested'))
+              || (adminUser()
+                && resource.data.hidden
+                && request.resource.data.hidden == false
+                && request.resource.data.hidden_at == null
+                && request.resource.data.restore_requested == false
+                && request.resource.data.restored_at is string
+                && request.resource.data.updated_by_user_id == request.auth.uid
+                && auditHasAction(request.resource.data.last_audit_id, 'draft.restored_by_admin'))
+            ))
+        );
+
+      allow delete: if adminUser();
+
+      match /versions/{versionId} {
+        function parentDraft() {
+          return get(/databases/$(database)/documents/drafts/$(draftId)).data;
+        }
+        function parentAfter() {
+          return getAfter(/databases/$(database)/documents/drafts/$(draftId)).data;
+        }
+
+        allow get, list: if canAccessDraft(parentDraft());
+        allow create: if activeUser()
+          && (parentAfter().owner_user_id == request.auth.uid || adminUser())
+          && request.resource.data.actor_user_id == request.auth.uid
+          && request.resource.data.actor_role == profile(request.auth.uid).role
+          && request.resource.data.version == parentAfter().version
+          && parentAfter().last_version_id == versionId
+          && request.resource.data.data == parentAfter().data;
+        allow update: if false;
+        allow delete: if adminUser();
+      }
+    }
+
+    match /draftConflicts/{conflictId} {
+      function conflictDraft() {
+        return get(/databases/$(database)/documents/drafts/$(resource.data.draft_id)).data;
+      }
+      allow get, list: if adminUser() || (activeUser() && resource.data.owner_user_id == request.auth.uid);
+      allow create: if activeUser()
+        && request.resource.data.status == 'open'
+        && request.resource.data.client_actor_user_id == request.auth.uid
+        && request.resource.data.client_data is map
+        && request.resource.data.client_data.id == request.resource.data.draft_id
+        && exists(/databases/$(database)/documents/drafts/$(request.resource.data.draft_id))
+        && canAccessDraft(get(/databases/$(database)/documents/drafts/$(request.resource.data.draft_id)).data)
+        && request.resource.data.owner_user_id == get(/databases/$(database)/documents/drafts/$(request.resource.data.draft_id)).data.owner_user_id;
+      allow update: if activeUser()
+        && canAccessDraft(conflictDraft())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'resolved_at', 'resolved_by_user_id', 'server_version', 'client_data', 'base_version'
+        ])
+        && (request.resource.data.status == 'open' || request.resource.data.resolved_by_user_id == request.auth.uid);
+      allow delete: if adminUser();
+    }
+
+    match /openDraftConflicts/{draftId} {
+      function targetDraft() {
+        return get(/databases/$(database)/documents/drafts/$(draftId)).data;
+      }
+      allow get, list: if canAccessDraft(targetDraft());
+      allow create, update: if activeUser()
+        && canAccessDraft(targetDraft())
+        && request.resource.data.draft_id == draftId
+        && request.resource.data.owner_user_id == targetDraft().owner_user_id
+        && request.resource.data.conflict_ids is list
+        && request.resource.data.conflict_ids.size() <= 100;
+      allow delete: if adminUser();
+    }
+
+    match /auditLog/{auditId} {
+      allow get, list: if adminUser();
+      allow create: if activeUser()
+        && request.resource.data.actor_user_id == request.auth.uid
+        && request.resource.data.actor_username == profile(request.auth.uid).username
+        && request.resource.data.actor_role == profile(request.auth.uid).role
+        && auditActionAllowed(request.resource.data.action, profile(request.auth.uid).role)
+        && (
+          (request.resource.data.entity_type == 'draft' && request.resource.data.action != 'draft.permanently_deleted_by_admin'
+            && existsAfter(/databases/$(database)/documents/drafts/$(request.resource.data.entity_id))
+            && canAccessDraft(getAfter(/databases/$(database)/documents/drafts/$(request.resource.data.entity_id)).data))
+          || (request.resource.data.action == 'draft.permanently_deleted_by_admin' && adminUser())
+          || (request.resource.data.entity_type == 'user'
+            && (adminUser() || request.resource.data.entity_id == request.auth.uid))
+          || (request.resource.data.entity_type == 'holiday' && adminUser())
+        );
+      allow update, delete: if false;
+    }
+
+    match /holidays/{date} {
+      allow get, list: if activeUser();
+      allow create, update: if adminUser()
+        && request.resource.data.date == date
+        && request.resource.data.name is string
+        && request.resource.data.kind in ['national', 'closure']
+        && request.resource.data.updated_by_user_id == request.auth.uid
+        && request.resource.data.last_audit_id is string
+        && auditMatches(request.resource.data.last_audit_id, 'holiday', date);
+      allow delete: if adminUser();
+    }
+
+    match /appSettings/{settingId} {
+      allow get, list: if activeUser();
+      allow create, update: if adminUser() && request.resource.data.updated_by_user_id == request.auth.uid;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

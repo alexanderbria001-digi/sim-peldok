@@ -4,66 +4,65 @@ import { Link, useFocusEffect, useRouter } from 'expo-router';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { AppText as Text, AppTextInput as TextInput } from '../../components/app-text';
 import { useSQLiteContext } from 'expo-sqlite';
-import { apiRequest, ApiError } from '../../lib/remote/api';
-import { isComplete, type ReportDraft } from '../../lib/report';
+import { adminSendPasswordReset, createAdminAccount, deleteAdminDraft, firebaseErrorMessage, listAdminDrafts, listAdminUsers, restoreAdminDraft, setAdminUserActive, type AdminDraft, type AdminUser } from '../../lib/cloud';
+import { isComplete } from '../../lib/report';
 import { useSession } from '../../lib/session';
-import { saveDraft, setSyncMeta, type SessionUser } from '../../lib/local/sqlite';
+import { saveDraft, setSyncMeta } from '../../lib/local/sqlite';
 import { synchronizeDrafts } from '../../lib/sync';
 
-type AdminUser = SessionUser & { createdAt: string; updatedAt: string };
-type AdminDraft = { id: string; ownerUserId: string; ownerUsername: string; ownerName: string; data: ReportDraft; version: number; isComplete: boolean; hidden: boolean; restoreRequested: boolean; deadlineDate: string | null; updatedAt: string };
 type FormData = { username: string; email: string; name: string; nip: string; position: string };
 const emptyForm: FormData = { username: '', email: '', name: '', nip: '-', position: '' };
 
 export default function AdminHomeScreen() {
   const database = useSQLiteContext(); const router = useRouter(); const session = useSession();
   const [users, setUsers] = useState<AdminUser[]>([]); const [drafts, setDrafts] = useState<AdminDraft[]>([]); const [form, setForm] = useState(emptyForm);
-  const [loading, setLoading] = useState(true); const [busyId, setBusyId] = useState(''); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [devLink, setDevLink] = useState('');
+  const [loading, setLoading] = useState(true); const [busyId, setBusyId] = useState(''); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
 
   const refresh = useCallback(async () => {
     if (!session.user) return;
     try {
-      await synchronizeDrafts(database, session.user, session.token);
-      const [userResult, draftResult] = await Promise.all([
-        apiRequest<{ users: AdminUser[] }>('/api/admin/users', { token: session.token }),
-        apiRequest<{ drafts: AdminDraft[] }>('/api/admin/drafts', { token: session.token }),
-      ]);
-      setUsers(userResult.users); setDrafts(draftResult.drafts);
-      for (const remote of draftResult.drafts) {
+      await synchronizeDrafts(database, session.user);
+      const [nextUsers, nextDrafts] = await Promise.all([listAdminUsers(), listAdminDrafts(session.user)]);
+      setUsers(nextUsers); setDrafts(nextDrafts);
+      for (const remote of nextDrafts) {
         await saveDraft(database, remote.data, { markDirty: false, ownerUserId: remote.ownerUserId });
         await setSyncMeta(database, { draftId: remote.id, ownerUserId: remote.ownerUserId, remoteVersion: remote.version, syncState: remote.hidden ? 'hidden' : 'clean', hidden: remote.hidden, restoreRequested: remote.restoreRequested, lastSyncedAt: new Date().toISOString() });
       }
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Data admin belum dapat dimuat.'); }
+    } catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setLoading(false); }
-  }, [database, session.token, session.user]);
+  }, [database, session.user]);
   useFocusEffect(useCallback(() => { setLoading(true); void refresh(); }, [refresh]));
 
   const createAccount = async () => {
-    setBusy(true); setMessage(''); setDevLink('');
+    if (!session.user) return;
+    setBusy(true); setMessage('');
     try {
-      const result = await apiRequest<{ message: string; developmentLink?: string }>('/api/admin/users', { method: 'POST', token: session.token, body: form });
-      setForm(emptyForm); setMessage(result.message); setDevLink(result.developmentLink || ''); await refresh();
-    } catch (error) { setMessage(error instanceof ApiError ? error.message : 'Akun belum berhasil dibuat.'); }
+      const result = await createAdminAccount(form, session.user);
+      setForm(emptyForm); setMessage(result); await refresh();
+    } catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setBusy(false); }
   };
 
   const userAction = async (id: string, action: 'activate' | 'deactivate' | 'password-reset') => {
-    setBusyId(id); setMessage(''); setDevLink('');
+    if (!session.user) return;
+    setBusyId(id); setMessage('');
     try {
-      const result = await apiRequest<{ message?: string; developmentLink?: string }>(`/api/admin/users/${encodeURIComponent(id)}/${action}`, { method: 'POST', token: session.token, body: {} });
-      setMessage(result.message || (action === 'activate' ? 'Akun berhasil diaktifkan.' : action === 'deactivate' ? 'Akun dinonaktifkan.' : 'Tautan reset telah dikirim.'));
-      setDevLink(result.developmentLink || ''); await refresh();
-    } catch (error) { setMessage(error instanceof ApiError ? error.message : 'Perubahan akun belum berhasil.'); }
+      const result = action === 'password-reset'
+        ? await adminSendPasswordReset(id, session.user)
+        : await setAdminUserActive(id, action === 'activate', session.user);
+      setMessage(result); await refresh();
+    } catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setBusyId(''); }
   };
 
   const draftAction = async (draft: AdminDraft, action: 'restore' | 'delete') => {
+    if (!session.user) return;
     setBusyId(draft.id); setMessage('');
     try {
-      if (action === 'restore') await apiRequest(`/api/admin/drafts/${encodeURIComponent(draft.id)}/restore`, { method: 'POST', token: session.token, body: {} });
-      else await apiRequest(`/api/admin/drafts/${encodeURIComponent(draft.id)}`, { method: 'DELETE', token: session.token });
+      if (action === 'restore') await restoreAdminDraft(draft.id, session.user);
+      else await deleteAdminDraft(draft.id, session.user);
       setMessage(action === 'restore' ? 'Draft kembali terlihat oleh pegawai.' : 'Draft dihapus permanen.'); await refresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Perubahan draft belum berhasil.'); }
+    } catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setBusyId(''); }
   };
 
@@ -74,15 +73,10 @@ export default function AdminHomeScreen() {
     ]);
   };
 
-  const showDevLink = (href: string) => {
-    try { const oobCode = new URL(href).searchParams.get('oobCode') || ''; router.push({ pathname: href.includes('/reset-password') ? '/reset-password' : '/verify-email', params: { oobCode } }); }
-    catch { setMessage('Tautan lokal tidak dapat dibuka. Periksa log server SIMPEL.'); }
-  };
-
   return <ScrollView contentContainerStyle={styles.page}>
     <View style={styles.header}><View><Text style={styles.kicker}>PENGELOLAAN KANTOR</Text><Text style={styles.title}>Ruang admin SIMPEL</Text><Text style={styles.subtitle}>Kelola akun, bantu draft pegawai, dan tinjau jejak perubahan.</Text></View><Pressable style={styles.logout} onPress={() => void session.logout()}><Text style={styles.logoutText}>Keluar</Text></Pressable></View>
     <View style={styles.nav}><Link href="/" asChild><Pressable style={styles.navButton}><Text style={styles.navText}>Tampilan pengguna</Text></Pressable></Link><Link href="/admin/audit" asChild><Pressable style={styles.navButton}><Text style={styles.navText}>Catatan perubahan</Text></Pressable></Link><Link href="/admin/holidays" asChild><Pressable style={styles.navButton}><Text style={styles.navText}>Kalender hari libur</Text></Pressable></Link><Link href="/conflicts" asChild><Pressable style={styles.navButton}><Text style={styles.navText}>Konflik versi</Text></Pressable></Link></View>
-    {message ? <View style={styles.notice}><Text style={styles.noticeText}>{message}</Text>{devLink ? <Pressable style={styles.devLinkTouch} onPress={() => showDevLink(devLink)}><Text style={styles.devLink}>Buka tautan lokal</Text></Pressable> : null}</View> : null}
+    {message ? <View style={styles.notice}><Text style={styles.noticeText}>{message}</Text></View> : null}
     <View style={styles.stats}><Stat label="Akun" value={users.length} accent={colors.blue} /><Stat label="Draft" value={drafts.length} accent={colors.accent} /><Stat label="Tersembunyi" value={drafts.filter((draft) => draft.hidden).length} accent={colors.warning} /><Stat label="Menunggu aktivasi" value={users.filter((user) => user.emailVerified && !user.active).length} accent={colors.blueDeep} /></View>
 
     <View style={[styles.section, styles.createSection]}><View style={styles.sectionHeader}><View><Text style={styles.sectionTitle}>Daftarkan pegawai</Text><Text style={styles.sectionHint}>Pegawai menerima email verifikasi dan membuat kata sandi setelah akun diaktifkan.</Text></View></View>

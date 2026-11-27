@@ -33,7 +33,7 @@ export default function RootLayout() {
 function RootNavigator() {
   const { user, ready } = useSession();
   const pathname = usePathname();
-  const publicRoutes = ['/login', '/register', '/verify-email', '/forgot-password', '/reset-password'];
+  const publicRoutes = ['/login', '/register', '/verify-email', '/forgot-password', '/reset-password', '/auth-action'];
   const isPublic = publicRoutes.includes(pathname);
   const authEntry = pathname === '/login' || pathname === '/register';
 

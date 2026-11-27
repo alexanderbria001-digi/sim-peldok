@@ -1,50 +1,54 @@
+import { applyActionCode, checkActionCode, confirmPasswordReset, createUserWithEmailAndPassword, onAuthStateChanged, reload, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile as updateFirebaseProfile, type User } from 'firebase/auth';
+import { doc, updateDoc } from 'firebase/firestore';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
-import { ApiError, apiRequest } from './remote/api';
-import { cacheSessionUser, claimUnownedDrafts, clearCachedSessionUser, getCachedSessionUser, type SessionUser } from './local/sqlite';
+import { cacheSessionUser, claimUnownedDrafts, clearCachedSessionUser, getCachedSessionUser, saveProfile, type SessionUser } from './local/sqlite';
+import { createSelfAccount, firebaseErrorMessage, mapUser, readUserRecord, updateEmailVerified, updateUserProfile, type UserRegistration } from './cloud';
+import { auth, db, emailActionUrl, firebaseConfigured } from './firebase';
+import type { EmployeeProfile } from './report';
 
-const TOKEN_KEY = 'simpel.session.v1';
-
-async function readToken(): Promise<string | null> {
-  if (Platform.OS === 'web') return null;
-  const secureStore = await import('expo-secure-store');
-  return secureStore.getItemAsync(TOKEN_KEY);
-}
-
-async function writeToken(token: string | null) {
-  if (Platform.OS === 'web') return;
-  const secureStore = await import('expo-secure-store');
-  if (token) await secureStore.setItemAsync(TOKEN_KEY, token);
-  else await secureStore.deleteItemAsync(TOKEN_KEY);
-}
-
-type AuthResult = { message: string; developmentLink?: string };
-type LoginResult = { user: SessionUser; accessToken?: string };
-type UserResult = { user: SessionUser };
-
+type AuthResult = { message: string };
 type SessionContextValue = {
   user: SessionUser | null;
-  token: string | null;
   ready: boolean;
   offline: boolean;
-  login: (username: string, password: string) => Promise<void>;
-  register: (input: { username: string; email: string; password: string; name: string; nip: string; position: string }) => Promise<AuthResult>;
+  login: (email: string, password: string) => Promise<void>;
+  register: (input: UserRegistration) => Promise<AuthResult>;
   resendVerification: (identity: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   verifyEmail: (oobCode: string) => Promise<AuthResult>;
   requestPasswordReset: (email: string) => Promise<AuthResult>;
   resetPassword: (oobCode: string, password: string) => Promise<AuthResult>;
-  updateProfile: (profile: { name: string; nip: string; position: string }) => Promise<void>;
+  updateProfile: (profile: EmployeeProfile) => Promise<void>;
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
+function withCode(code: string, message: string) {
+  return Object.assign(new Error(message), { code });
+}
+
+async function readCurrentUser(firebaseUser: User) {
+  await reload(firebaseUser);
+  if (!firebaseUser.emailVerified) throw withCode('auth/email_not_verified', 'Verifikasi email terlebih dahulu.');
+  const record = await readUserRecord(firebaseUser.uid);
+  if (!record) throw new Error('Profil akun SIMPEL tidak ditemukan. Hubungi admin kantor.');
+  if (!record.email_verified_at) {
+    await firebaseUser.getIdToken(true);
+    await updateEmailVerified(firebaseUser.uid, true);
+  }
+  if (!record.active) throw withCode('auth/account-inactive', 'Akun menunggu aktivasi admin kantor.');
+  if (record.must_reset_password) {
+    await updateDoc(doc(db, 'users', firebaseUser.uid), { must_reset_password: false, updated_at: new Date().toISOString() });
+    record.must_reset_password = false;
+  }
+  return mapUser(firebaseUser.uid, record, true);
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const database = useSQLiteContext();
   const [user, setUser] = useState<SessionUser | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [offline, setOffline] = useState(false);
 
@@ -61,69 +65,153 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [database]);
 
   const refreshUser = useCallback(async () => {
-    const storedToken = token ?? await readToken();
-    if (storedToken && !token) setToken(storedToken);
+    const current = auth.currentUser;
+    if (!current) {
+      await adoptUser(null);
+      return;
+    }
     try {
-      const result = await apiRequest<UserResult>('/api/auth/me', { token: storedToken });
-      await adoptUser(result.user);
+      await reload(current);
+      const nextUser = await readCurrentUser(current);
+      await adoptUser(nextUser);
     } catch (error) {
       const cached = await getCachedSessionUser(database);
-      if (error instanceof ApiError && error.status === 401) {
-        await writeToken(null);
-        setToken(null);
+      const code = String((error as { code?: string })?.code ?? '');
+      if (code === 'auth/email_not_verified' || code === 'auth/account-inactive' || code === 'permission-denied') {
         await adoptUser(null);
-      } else if (cached && (storedToken || Platform.OS === 'web')) {
-        await claimUnownedDrafts(database, cached.id);
+      } else if (cached) {
         setUser(cached);
+        await claimUnownedDrafts(database, cached.id);
         setOffline(true);
       } else {
         setUser(null);
-        setOffline(error instanceof ApiError && error.code === 'network_error');
+        setOffline(true);
       }
     }
-  }, [adoptUser, database, token]);
+  }, [adoptUser, database]);
 
   useEffect(() => {
-    const timer = setTimeout(() => { void refreshUser().finally(() => setReady(true)); }, 0);
-    return () => clearTimeout(timer);
-  }, [refreshUser]);
+    if (!firebaseConfigured) {
+      void getCachedSessionUser(database).then((cached) => {
+        setUser(null);
+        setOffline(Boolean(cached));
+        setReady(true);
+      });
+      return undefined;
+    }
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!firebaseUser) {
+        void adoptUser(null).finally(() => setReady(true));
+        return;
+      }
+      void readCurrentUser(firebaseUser)
+        .then(adoptUser)
+        .catch(async (error) => {
+          const code = String((error as { code?: string })?.code ?? '');
+          if (code === 'auth/email_not_verified' || code === 'auth/account-inactive' || code === 'permission-denied') {
+            await clearCachedSessionUser(database);
+            setUser(null);
+            setOffline(false);
+          } else {
+            const cached = await getCachedSessionUser(database);
+            setUser(cached);
+            setOffline(true);
+          }
+        })
+        .finally(() => setReady(true));
+    });
+    return unsubscribe;
+  }, [adoptUser, database]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const result = await apiRequest<LoginResult>('/api/auth/login', { method: 'POST', body: { username, password } });
-    await writeToken(result.accessToken ?? null);
-    setToken(result.accessToken ?? null);
-    await adoptUser(result.user);
+  const login = useCallback(async (email: string, password: string) => {
+    if (!firebaseConfigured) throw new Error('Konfigurasi Firebase belum lengkap. Periksa environment lokal.');
+    const credential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+    try {
+      const nextUser = await readCurrentUser(credential.user);
+      await adoptUser(nextUser);
+    } catch (error) {
+      if (String((error as { code?: string })?.code ?? '') !== 'auth/email_not_verified') await signOut(auth);
+      throw error;
+    }
   }, [adoptUser]);
 
-  const register = useCallback((input: { username: string; email: string; password: string; name: string; nip: string; position: string }) =>
-    apiRequest<AuthResult>('/api/auth/register', { method: 'POST', body: input }), []);
+  const register = useCallback(async (input: UserRegistration) => {
+    if (!firebaseConfigured) throw new Error('Konfigurasi Firebase belum lengkap. Periksa environment lokal.');
+    if (input.password.length < 12) throw new Error('Kata sandi harus memiliki minimal 12 karakter.');
+    const credential = await createUserWithEmailAndPassword(auth, input.email.trim().toLowerCase(), input.password);
+    let profileSaved = false;
+    try {
+      await createSelfAccount(credential.user, input);
+      profileSaved = true;
+      if (emailActionUrl) await sendEmailVerification(credential.user, { url: emailActionUrl, handleCodeInApp: false });
+      else await sendEmailVerification(credential.user);
+    } catch (error) {
+      if (!profileSaved) {
+        try { await (await import('firebase/auth')).deleteUser(credential.user); } catch { /* Leave the created account available for support recovery if Firestore was unreachable. */ }
+      }
+      throw error;
+    } finally {
+      await signOut(auth);
+    }
+    return { message: 'Akun dibuat. Verifikasi email, lalu tunggu admin kantor mengaktifkan akun.' };
+  }, []);
 
-  const resendVerification = useCallback((identity: string) =>
-    apiRequest<AuthResult>('/api/auth/resend-verification', { method: 'POST', body: { identity } }), []);
+  const resendVerification = useCallback(async (identity: string) => {
+    const current = auth.currentUser;
+    if (!current || current.email?.toLowerCase() !== identity.trim().toLowerCase()) {
+      throw withCode('auth/requires-recent-login', 'Masukkan email akun dan kata sandi untuk meminta verifikasi kembali.');
+    }
+    if (emailActionUrl) await sendEmailVerification(current, { url: emailActionUrl, handleCodeInApp: false });
+    else await sendEmailVerification(current);
+    return { message: 'Tautan verifikasi baru dikirim ke email pemulihan.' };
+  }, []);
 
   const logout = useCallback(async () => {
-    try { await apiRequest('/api/auth/logout', { method: 'POST', token }); } catch { /* Local sign-out must work offline. */ }
-    await writeToken(null);
-    setToken(null);
+    await signOut(auth);
     await adoptUser(null);
-  }, [adoptUser, token]);
+  }, [adoptUser]);
 
-  const verifyEmail = useCallback((oobCode: string) =>
-    apiRequest<AuthResult>('/api/auth/verify-email', { method: 'POST', body: { oobCode } }), []);
+  const verifyEmail = useCallback(async (oobCode: string) => {
+    if (!oobCode) throw new Error('Kode verifikasi tidak ditemukan pada tautan.');
+    const action = await checkActionCode(auth, oobCode);
+    await applyActionCode(auth, oobCode);
+    const current = auth.currentUser;
+    if (current && current.email?.toLowerCase() === action.data.email?.toLowerCase()) {
+      await reload(current);
+      if (current.emailVerified) await updateEmailVerified(current.uid, true);
+    }
+    return { message: 'Email berhasil diverifikasi. Menunggu admin kantor mengaktifkan akun.' };
+  }, []);
 
-  const requestPasswordReset = useCallback((email: string) =>
-    apiRequest<AuthResult>('/api/auth/forgot-password', { method: 'POST', body: { email } }), []);
+  const requestPasswordReset = useCallback(async (email: string) => {
+    const normalized = email.trim().toLowerCase();
+    if (emailActionUrl) await sendPasswordResetEmail(auth, normalized, { url: emailActionUrl, handleCodeInApp: false });
+    else await sendPasswordResetEmail(auth, normalized);
+    return { message: 'Jika email tersebut terdaftar, tautan untuk mengatur ulang kata sandi sudah dikirim.' };
+  }, []);
 
-  const resetPassword = useCallback((oobCode: string, password: string) =>
-    apiRequest<AuthResult>('/api/auth/reset-password', { method: 'POST', body: { oobCode, password } }), []);
+  const resetPassword = useCallback(async (oobCode: string, password: string) => {
+    if (!oobCode) throw new Error('Kode reset tidak ditemukan pada tautan.');
+    if (password.length < 12) throw new Error('Kata sandi harus memiliki minimal 12 karakter.');
+    await confirmPasswordReset(auth, oobCode, password);
+    return { message: 'Kata sandi berhasil diubah. Silakan masuk kembali.' };
+  }, []);
 
-  const updateProfile = useCallback(async (profile: { name: string; nip: string; position: string }) => {
-    const result = await apiRequest<UserResult>('/api/auth/profile', { method: 'POST', token, body: profile });
-    await adoptUser(result.user);
-  }, [adoptUser, token]);
+  const updateProfile = useCallback(async (profile: EmployeeProfile) => {
+    const current = auth.currentUser;
+    if (!current) throw new Error('Masuk kembali untuk memperbarui profil akun.');
+    await updateUserProfile(current.uid, profile, user ?? mapUser(current.uid, {}, current.emailVerified));
+    await updateFirebaseProfile(current, { displayName: profile.name.trim() });
+    const record = await readUserRecord(current.uid);
+    if (record) await adoptUser(mapUser(current.uid, record, current.emailVerified));
+    await saveProfile(database, profile, { markDirty: false });
+  }, [adoptUser, database, user]);
 
-  const value = useMemo(() => ({ user, token, ready, offline, login, register, resendVerification, logout, refreshUser, verifyEmail, requestPasswordReset, resetPassword, updateProfile }),
-    [user, token, ready, offline, login, register, resendVerification, logout, refreshUser, verifyEmail, requestPasswordReset, resetPassword, updateProfile]);
+  const value = useMemo(() => ({
+    user, ready, offline, login, register, resendVerification, logout, refreshUser,
+    verifyEmail, requestPasswordReset, resetPassword, updateProfile,
+  }), [user, ready, offline, login, register, resendVerification, logout, refreshUser, verifyEmail, requestPasswordReset, resetPassword, updateProfile]);
+
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
@@ -132,3 +220,5 @@ export function useSession() {
   if (!context) throw new Error('useSession harus digunakan di dalam SessionProvider.');
   return context;
 }
+
+export { firebaseErrorMessage };

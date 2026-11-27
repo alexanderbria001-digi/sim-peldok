@@ -1,67 +1,126 @@
 # Arsitektur Penyimpanan SIMPEL
 
-## Tujuan
+## Ringkasan
 
-SIMPEL perlu tetap bisa dipakai tanpa internet, tetapi laporan juga harus tersedia untuk akun yang sama di perangkat lain dan dapat dibantu admin. Karena itu, SIMPEL memakai dua lapisan penyimpanan.
+Web dan Android SIMPEL mengakses Firebase secara langsung melalui Firebase JavaScript SDK. Firebase Authentication mengelola akun dan kata sandi. Cloud Firestore menyimpan profil, draft bersama, riwayat versi, catatan perubahan, konflik, dan kalender kerja. SQLite tetap menjadi tempat kerja offline pada setiap perangkat.
 
-## Lapisan penyimpanan
+```mermaid
+flowchart LR
+  Web[Web SIMPEL] --> Auth[Firebase Authentication]
+  Android[Android SIMPEL] --> Auth
+  Web --> Rules[Firestore Security Rules]
+  Android --> Rules
+  Rules --> DB[(Cloud Firestore)]
+  Web --> LocalWeb[(SQLite lokal)]
+  Android --> LocalAndroid[(SQLite lokal)]
+  LocalWeb -. sinkron saat online .-> Rules
+  LocalAndroid -. sinkron saat online .-> Rules
+```
 
-### Di perangkat: SQLite
+SIMPEL tidak menjalankan API HTTP buatan sendiri, server Cloud Run, Firebase Admin SDK, server service account, atau pengiriman email melalui SMTP. Email verifikasi dan reset kata sandi dikirim oleh templat Firebase Authentication.
 
-SQLite di aplikasi menyimpan draft yang sedang dikerjakan, perubahan yang menunggu sinkronisasi, cache profil, dan salinan konflik. Data disimpan dulu di perangkat saat pengguna menekan Simpan. Saat koneksi tersedia, antrean perubahan dikirim ke API.
+## Komponen aplikasi
 
-Kode lokal berada di `src/lib/local/sqlite.ts`.
-
-### Layanan bersama: Firestore
-
-Firestore menjadi salinan pusat yang dipakai lintas perangkat. Web dan Android tidak mengirim perubahan penting langsung ke Firestore. Aplikasi mengirimkannya ke API, lalu API memeriksa sesi, hak akses, versi dasar, aturan tenggat, dan kebutuhan audit sebelum membaca atau menulis Firestore.
-
-Kode pemanggilan API dari aplikasi berada di `src/lib/remote/api.ts`; alur sinkronisasinya berada di `src/lib/sync.ts`.
-
-API menggunakan Firebase Admin SDK dari lingkungan server. Kunci server tidak boleh ditaruh di aplikasi web atau Android. Pustaka server Firestore memberi akses istimewa dan tidak memeriksa Firebase Security Rules, sehingga API harus melakukan pemeriksaan akses secara eksplisit. Aturan klien pada `firestore.rules` menolak akses langsung; API server tetap dapat mengakses data. Referensi: [Firestore server client libraries](https://firebase.google.com/docs/firestore/client/libraries) dan [Firebase Admin SDK setup](https://firebase.google.com/docs/admin/setup).
-
-### Autentikasi: Firebase Authentication
-
-Firebase Authentication menyimpan dan memeriksa kata sandi. Profil pegawai—termasuk username unik, nama, NIP, jabatan, peran admin, dan status aktif—tetap di Firestore. Setiap akun memakai UID Firebase yang sama dengan ID dokumen profil. Saat masuk, API mencari email akun dari username atau email yang dimasukkan, lalu meminta Firebase Authentication memeriksa kata sandi. API menukar ID token hasil login menjadi sesi server Firebase; web menerima cookie HttpOnly dan Android menyimpan sesi terenkripsi di perangkat.
-
-Tautan verifikasi dan reset dibuat oleh Firebase Admin SDK, dikirim melalui SMTP SIMPEL, dan diselesaikan API melalui Firebase Authentication. Karena klien berbicara dengan API SIMPEL, aplikasi tidak memerlukan `authDomain` atau SDK autentikasi Firebase di web/Android. Server memerlukan `FIREBASE_WEB_API_KEY` (nilai `apiKey` aplikasi web Firebase) bersama kredensial service account. Aktifkan metode Email/Password di Firebase Console dan izinkan domain pada `SIMPEL_PUBLIC_URL` sebagai domain autentikasi.
-
-Profil lama yang memiliki hash kata sandi dari versi awal dipindahkan saat pegawai pertama kali berhasil masuk: API membuat akun Firebase dengan UID yang sama, lalu menghapus hash lama dari Firestore. Jika akun lama belum memverifikasi email, pegawai dapat masuk dengan kata sandi lamanya terlebih dahulu, lalu memakai pilihan kirim ulang verifikasi pada layar masuk. Tautan verifikasi/reset lama dari versi awal tidak dipakai lagi.
-
-## Rancangan koleksi Firestore
-
-| Koleksi | Isi utama |
+| Berkas | Tanggung jawab |
 |---|---|
-| `users` | Profil akun, username, peran, status aktif, dan status verifikasi email. Kata sandi disimpan Firebase Authentication, bukan Firestore. |
-| `usernames` / `emails` | Kunci normalisasi untuk memastikan username dan email unik |
-| `sessions` | Hash cookie sesi Firebase dan waktu kedaluwarsa, untuk mendukung logout sesi SIMPEL |
-| `drafts` | Laporan terbaru, pemilik akun, versi, status lengkap/tersembunyi, dan metadata tenggat |
-| `drafts/{id}/versions` | Riwayat isi laporan per versi dan siapa yang mengubahnya |
-| `conflicts` | Salinan perubahan yang berkonflik, versi server, status penyelesaian, dan aktor |
-| `auditLog` | Aktor, tindakan, objek, bidang yang berubah, dan waktu perubahan |
-| `holidays` | Hari libur nasional dan penutupan kantor yang mengubah hitungan tenggat |
-| `appSettings` | Penanda inisialisasi atau pengaturan sistem |
+| `src/lib/firebase.ts` | Membaca konfigurasi Firebase klien, mengatur persistensi Authentication pada Android, dan mendukung alamat emulator. |
+| `src/lib/cloud.ts` | Mengelola profil, akun admin, draft Firestore, versi, konflik, audit, serta kalender hari libur. |
+| `src/lib/sync.ts` | Menyalin draft antara SQLite lokal dan Firestore serta menyimpan konflik untuk ditinjau. |
+| `src/lib/local/sqlite.ts` | Menyimpan draft offline, profil lokal, antrean, metadata versi, dan konflik lokal. |
+| `firestore.rules` | Memastikan akses dokumen sesuai UID, status akun, kepemilikan draft, dan peran admin. |
+| `src/data/holidays.json` | Salinan kalender nasional awal yang dipakai sampai admin menyimpan kalender awal ke Firestore. |
 
-Penulisan draft perlu memakai transaksi Firestore: API membandingkan `baseVersion` dari perangkat dengan versi pusat, lalu menambah versi hanya jika keduanya cocok. Jika tidak cocok, API mempertahankan perubahan lokal sebagai konflik; tidak menimpa data pusat secara diam-diam. Firestore menyediakan transaksi untuk memperbarui data berdasarkan nilai yang dibaca sebelum penulisan. Referensi: [Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions).
+Project menggunakan Firebase JavaScript SDK agar layanan Auth dan Firestore bisa dipakai dari web dan aplikasi Expo Android yang sama. [Panduan Expo tentang Firebase](https://docs.expo.dev/guides/using-firebase/) menyatakan SDK JavaScript mendukung aplikasi universal Android dan web. Firebase Authentication pada Android menyimpan sesi dengan AsyncStorage; web memakai persistensi browser.
 
-## Alur data
+## Firebase Authentication
 
-1. Pengguna menyimpan draft. SQLite lokal menyimpan perubahan dan menandainya menunggu sinkronisasi.
-2. Saat internet tersedia, aplikasi mengirim draft dan `baseVersion` ke API.
-3. API memeriksa pengguna, pemilik draft, hak admin, dan versi.
-4. Jika versinya cocok, API menulis versi baru ke Firestore, menulis riwayat versi, dan mencatat audit bila perlu.
-5. Jika versinya berbeda, API membuat catatan konflik. Perangkat menyimpan salinan lokal dan data dari server agar keduanya dapat ditinjau.
-6. Admin dan pegawai membaca draft melalui API. Ekspor PDF, XLSX, dan Word (DOCX) memakai data laporan yang sudah disinkronkan atau draft lokal yang memenuhi syarat.
+Setiap dokumen profil berada di `users/{uid}`, dengan `uid` yang sama dengan Firebase Authentication. Profil mencakup username, email, nama, NIP, jabatan, role, status aktif, status verifikasi email, serta penanda reset kata sandi. Kata sandi tidak disimpan di Firestore.
 
-Firestore juga memiliki cache offline pada SDK klien, tetapi SIMPEL tetap menggunakan SQLite lokal sebagai sumber draft offline agar penyimpanan lokal, status antrean, dan salinan konflik berada dalam satu tempat. Dokumentasi Firestore menyebut bahwa perubahan offline pada dokumen yang sama memakai aturan perubahan terakhir menang; karena itu alur konflik khusus SIMPEL tetap dijalankan oleh API. Referensi: [Firestore offline support](https://firebase.google.com/docs/firestore/manage-data/enable-offline).
+Pengguna masuk menggunakan email dan kata sandi. Username tetap unik dan dicatat pada `usernameIndex` untuk kebutuhan akun, tetapi tidak dipakai sebagai metode login langsung. Ini menjaga kerahasiaan email karena aplikasi tidak perlu menyediakan pencarian publik dari username ke email.
 
-## Status implementasi
+Pendaftaran sendiri membuat akun Firebase, mencatat profil sebagai pegawai nonaktif, lalu meminta Firebase mengirim email verifikasi. Admin membuat akun pegawai menggunakan instance Firebase Authentication kedua di aplikasi agar akun admin tetap aktif pada layar utama. Akun pegawai baru tetap nonaktif sampai email diverifikasi dan admin mengaktifkannya. Saat aktivasi, Firebase mengirim tautan untuk menetapkan kata sandi.
 
-- **Sudah ada:** SQLite lokal untuk draft offline, API client, sinkronisasi, pemeriksaan versi, penyimpanan konflik, Firebase Authentication, akses admin, audit, dan kalender.
-- **Sudah dipindahkan:** API pusat memakai Firestore Admin SDK untuk profil akun, indeks username/email, sesi Firebase, draft, versi, konflik, audit, dan kalender. Firebase Authentication menangani kata sandi, verifikasi email, dan reset kata sandi.
-- **Jalur lama:** `server/index.cjs` dan `server/bootstrap-admin.sqlite-legacy.cjs` tetap tersedia sementara untuk membaca SQLite lokal lama.
-- **Status deployment eksternal:** repository berisi implementasi API Firestore, tetapi tidak membuktikan konfigurasi Firebase, SMTP, atau hosting pada akun Anda. `/api/health` memeriksa proses API; untuk memastikan API juga dapat membaca Firestore, gunakan `/api/admin/health` setelah login admin dan periksa log server. Verifikasi deployment melalui dashboard dan log penyedia hosting.
+Firebase mengirim email melalui templat yang dikonfigurasi di Firebase Console. Tautan dapat diarahkan ke path `/auth-action` pada website SIMPEL. Jika pengaturan URL tindakan belum dibuat, Firebase tetap dapat menangani tautan memakai halaman default Firebase.
 
-Untuk ringkasan produk, daftar route, cara kerja, batas implementasi, deployment, keamanan, dan rencana scaling, lihat [Panduan Lengkap Proyek SIMPEL](panduan-proyek-lengkap.md).
+## Struktur Firestore
 
-File SQLite server lama tidak menjadi sumber data API baru. Vercel Functions memiliki filesystem hanya-baca dengan ruang tulis `/tmp` sementara, jadi penyimpanan permanen harus berada di layanan database terpisah seperti Firestore. Referensi: [Vercel Functions runtimes](https://vercel.com/docs/functions/runtimes).
+| Path | Isi dan akses |
+|---|---|
+| `users/{uid}` | Profil akun. Pengguna membaca dan mengubah isian profilnya; admin mengelola status akun dan dapat melihat daftar pengguna. |
+| `usernameIndex/{sha256(username)}` | Username ternormalisasi dan UID. Aplikasi boleh memeriksa satu username tepat, tanpa membaca daftar indeks. |
+| `drafts/{draftId}` | Laporan terbaru, pemilik akun, versi, status kelengkapan, status tersembunyi, tenggat, dan ID versi/audit terakhir. Pemilik dan admin dapat membaca; pemilik dan admin dapat mengubah draft. |
+| `drafts/{draftId}/versions/{versionId}` | Salinan laporan setiap versi beserta pelaku dan waktunya. Catatan versi tidak dapat diubah setelah dibuat. |
+| `draftConflicts/{conflictId}` | Salinan lokal yang berbenturan dengan versi Firestore dan status penyelesaiannya. Pemilik serta admin dapat membacanya. |
+| `openDraftConflicts/{draftId}` | Daftar konflik yang masih terbuka untuk sebuah laporan. |
+| `auditLog/{auditId}` | Pelaku, peran, tindakan, entitas, bidang yang berubah, dan waktu. Daftar hanya dapat dibaca admin. |
+| `holidays/{YYYY-MM-DD}` | Libur nasional dan penutupan kantor yang dipakai saat menghitung hari kerja. |
+| `appSettings/national_holidays_seed_v1` | Penanda bahwa kalender nasional awal telah dimasukkan ke Firestore. |
+
+Nama dan bentuk dokumen mengikuti skema Firestore yang telah dipakai SIMPEL. Saat rilis pertama tanpa data lama, admin pertama perlu tersedia pada Firebase Authentication dan profil `users/{uid}` harus sudah ada dengan `role: "admin"`, `active: true`, dan `email_verified_at` terisi.
+
+## Aturan keamanan
+
+Firestore Security Rules memeriksa identitas dari Firebase Authentication. Operasi data bersama memerlukan email terverifikasi dan profil aktif. Hanya admin aktif yang memiliki role `admin` dapat membaca semua akun dan draft atau mengelola kalender, aktivasi akun, pemulihan, serta penghapusan draft.
+
+Pengguna biasa tidak dapat mengganti UID, username, email akun, role, atau status aktif. Mereka hanya dapat membaca draft miliknya. Admin dapat mengubah draft pegawai, dan dokumen versi menyimpan UID serta role pelaku sehingga antarmuka menampilkan perbedaan perubahan admin dan pegawai.
+
+Firestore rules wajib dipasang sebelum aplikasi dipakai. Aturan dapat diterapkan dengan Firebase CLI setelah memilih project:
+
+```sh
+firebase use --add
+firebase deploy --only firestore:rules
+```
+
+Perubahan pada `firestore.rules` tidak berdampak pada project Firebase sampai deploy dilakukan. Gunakan project pengembangan terpisah untuk memeriksa aturan sebelum memperbarui project produksi.
+
+## Sinkronisasi, offline, dan konflik
+
+1. Saat pegawai menyimpan draft, SQLite menjadi salinan kerja lokal dan menandai draft perlu disinkronkan.
+2. Ketika aplikasi dibuka saat online, SIMPEL mengambil data Firestore dari server, bukan hanya cache lokal.
+3. Draft baru dibuat sebagai versi 1. Perubahan berikutnya memakai transaksi Firestore dan mencocokkan `baseVersion` lokal dengan versi pusat.
+4. Jika cocok, aplikasi menulis laporan terbaru, dokumen versi, dan catatan audit dalam transaksi yang sama.
+5. Jika versi pusat sudah berubah, aplikasi menyimpan salinan konflik. Pengguna atau admin dapat memilih versi Firestore, versi perangkat, atau hasil gabungan.
+6. Jika perangkat offline, laporan tetap dapat diedit dan diekspor secara lokal. Operasi yang memerlukan Firestore, termasuk penyelesaian konflik atau perubahan akun, menunggu koneksi.
+
+SQLite dipertahankan sebagai ruang kerja offline dan antrean SIMPEL. Sinkronisasi memakai transaksi agar perubahan terakhir tidak diam-diam menimpa versi yang belum pernah dilihat perangkat. Firebase juga menyediakan dukungan offline, tetapi strategi konflik SIMPEL tetap dikendalikan oleh SQLite dan transaksi aplikasi. Referensi: [Firestore offline support](https://firebase.google.com/docs/firestore/manage-data/enable-offline) dan [Firestore transactions](https://firebase.google.com/docs/firestore/manage-data/transactions).
+
+## Draft tiga hari kerja
+
+Tenggat dihitung tiga hari kerja setelah tanggal akhir perjalanan. Sabtu, Minggu, libur nasional, dan penutupan kantor yang tercatat tidak dihitung. Ketika aplikasi terbuka online, klien menghitung tenggat lalu menandai draft belum lengkap sebagai tersembunyi. Admin dapat melihat semua draft tersembunyi, memunculkannya kembali atas permintaan pegawai, atau menghapusnya.
+
+Karena tidak ada server atau fungsi terjadwal, penyembunyian tidak dijalankan tepat tengah malam ketika semua pengguna sedang offline. Proses berlangsung pada sinkronisasi berikutnya. Ini sesuai pola pengingat yang dipilih untuk MVP, yaitu ketika pengguna membuka aplikasi.
+
+## Audit dan batas kepercayaan
+
+Audit disimpan bersama operasi Firestore. Aturan mencocokkan UID dan peran pada catatan dengan akun Firebase yang sedang masuk, dan klien tidak dapat memperbarui atau menghapus catatan yang sudah tersimpan.
+
+Tanpa backend tepercaya, aplikasi tetap merupakan pihak yang membuat deskripsi tindakan dan daftar bidang berubah. Aturan mencegah pegawai menyamar sebagai admin, tetapi log ini bukan bukti forensik yang setara dengan audit yang dibuat server tepercaya. Bila kebutuhan berkembang menjadi audit yang tidak dapat dipalsukan, akun admin dikelola oleh sistem identitas khusus, pengiriman notifikasi otomatis, atau proses yang berjalan walau aplikasi tutup, tambahkan Cloud Functions atau backend kecil yang hanya menangani operasi tersebut.
+
+## Konfigurasi lokal dan produksi
+
+Konfigurasi klien berasal dari aplikasi Web Firebase di **Project settings → General → Your apps**:
+
+| Environment variable | Nilai dari Firebase |
+|---|---|
+| `EXPO_PUBLIC_FIREBASE_API_KEY` | `apiKey` |
+| `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN` | `authDomain` |
+| `EXPO_PUBLIC_FIREBASE_PROJECT_ID` | `projectId` |
+| `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` | `storageBucket` |
+| `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | `messagingSenderId` |
+| `EXPO_PUBLIC_FIREBASE_APP_ID` | `appId` |
+| `EXPO_PUBLIC_APP_URL` | Alamat website SIMPEL untuk tautan email |
+| `EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST` | Opsional, misalnya `127.0.0.1:9099` |
+| `EXPO_PUBLIC_FIRESTORE_EMULATOR_HOST` | Opsional, misalnya `127.0.0.1:8080` |
+
+Alamat dan API key Firebase adalah konfigurasi klien. Nilainya akan terlihat di bundle web/Android; jangan menggunakannya sebagai perlindungan data. Jangan memasukkan service account atau private key ke aplikasi. Kontrol akses berasal dari Firestore Rules dan konfigurasi Authentication.
+
+Di Vercel, build website menggunakan `npx expo export --platform web`, lalu menerbitkan folder `dist`. Pengaturan `EXPO_PUBLIC_FIREBASE_*` dan `EXPO_PUBLIC_APP_URL` harus ditambahkan pada environment Vercel sebelum build. Android memakai nilai konfigurasi produksi yang sama pada proses build Android/EAS. Firebase Auth harus mengizinkan domain produksi pada **Authorized domains**.
+
+## Status saat ini
+
+- Kode aplikasi mengakses Firebase Auth dan Firestore langsung.
+- SQLite lokal, sinkronisasi draft, pemeriksaan versi, konflik, audit, pengelolaan admin, dan kalender tetap bagian dari aplikasi.
+- `firestore.rules` disediakan di repository dan perlu dipasang ke project Firebase yang dipilih.
+- Hosting Vercel serta project Firebase tetap perlu dikonfigurasi dan diuji pada akun pemilik project; perubahan repository tidak melakukan deploy otomatis.
+
+Untuk langkah deployment web, Android, operasi, dan scaling, lihat [Panduan Lengkap Proyek SIMPEL](panduan-proyek-lengkap.md).

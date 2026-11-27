@@ -4,32 +4,37 @@ import { Link, useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText as Text, AppTextInput as TextInput } from '../../components/app-text';
 import { DatePickerField } from '../../components/date-picker-field';
-import { apiRequest } from '../../lib/remote/api';
+import { deleteHoliday, ensureHolidaySeed, firebaseErrorMessage, listHolidays, saveHoliday } from '../../lib/cloud';
 import { useSession } from '../../lib/session';
 
 type Holiday = { date: string; name: string; kind: string; source: string; updated_at?: string };
 
 export default function AdminHolidaysScreen() {
-  const { token } = useSession(); const [year, setYear] = useState(String(new Date().getFullYear())); const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const session = useSession(); const [year, setYear] = useState(String(new Date().getFullYear())); const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [date, setDate] = useState(''); const [name, setName] = useState(''); const [kind, setKind] = useState<'national' | 'closure'>('national');
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
     if (!/^\d{4}$/.test(year)) { setMessage('Masukkan tahun 4 digit.'); setLoading(false); return; }
-    try { const result = await apiRequest<{ holidays: Holiday[]; seedSource: string }>(`/api/admin/holidays?year=${year}`, { token }); setHolidays(result.holidays); setMessage(result.seedSource); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Kalender belum dapat dimuat.'); }
+    try {
+      if (session.user) await ensureHolidaySeed(session.user);
+      const result = await listHolidays(Number(year)); setHolidays(result.holidays); setMessage(result.seedSource);
+    }
+    catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setLoading(false); }
-  }, [token, year]);
+  }, [session.user, year]);
   useFocusEffect(useCallback(() => { setLoading(true); void refresh(); }, [refresh]));
   const add = async () => {
+    if (!session.user) return;
     setBusy(true);
-    try { await apiRequest('/api/admin/holidays', { method: 'PUT', token, body: { date, name, kind } }); setDate(''); setName(''); setMessage('Kalender hari kerja berhasil diperbarui.'); await refresh(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Hari libur belum berhasil disimpan.'); }
+    try { await saveHoliday({ date, name, kind }, session.user); setDate(''); setName(''); setMessage('Kalender hari kerja berhasil diperbarui.'); await refresh(); }
+    catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setBusy(false); }
   };
   const remove = async (item: Holiday) => {
+    if (!session.user) return;
     setBusy(true);
-    try { await apiRequest(`/api/admin/holidays/${item.date}`, { method: 'DELETE', token }); setMessage('Hari libur dihapus. Tenggat draft akan dihitung ulang pada sinkronisasi berikutnya.'); await refresh(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Hari libur belum berhasil dihapus.'); }
+    try { await deleteHoliday(item.date, session.user); setMessage('Hari libur dihapus. Tenggat draft akan dihitung ulang pada sinkronisasi berikutnya.'); await refresh(); }
+    catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setBusy(false); }
   };
   return <ScrollView contentContainerStyle={styles.page}>

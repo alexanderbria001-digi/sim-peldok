@@ -1,88 +1,64 @@
 # SIMPEL
 
-SIMPEL (Sistem Penyusunan E-Laporan) membantu pegawai menyusun laporan perjalanan dinas dalam format PDF landscape, XLSX yang dapat diedit, dan Word (DOCX) landscape yang dapat diedit. Aplikasi menyediakan web dan Android, penyimpanan draft offline, sinkronisasi lintas perangkat, login pegawai, dan panel admin.
+SIMPEL (Sistem Penyusunan E-Laporan) membantu pegawai menyusun laporan perjalanan dinas dari web atau Android. Draft disimpan pada perangkat saat offline dan disinkronkan ke Firebase saat koneksi tersedia. Hasil laporan dapat diunduh sebagai PDF, XLSX, atau Word.
 
-Panduan lengkap tentang cakupan fitur, alur kerja, arsitektur, pengembangan, API, keamanan, deployment, serta tahapan scaling ada di [docs/panduan-proyek-lengkap.md](docs/panduan-proyek-lengkap.md). Rincian penyimpanan ada di [docs/arsitektur-penyimpanan.md](docs/arsitektur-penyimpanan.md).
+Panduan ruang lingkup, alur kerja, keamanan, deployment GitHub/Vercel, keterbatasan sistem langsung ke Firebase, dan rencana scaling ada di [Panduan Lengkap Proyek SIMPEL](docs/panduan-proyek-lengkap.md). Rincian struktur data dan aturan akses ada di [Arsitektur Penyimpanan](docs/arsitektur-penyimpanan.md).
 
-## Struktur penyimpanan
+## Cara SIMPEL tersambung
 
-SIMPEL memisahkan penyimpanan di perangkat dari layanan data bersama:
+Web dan Android terhubung langsung ke **Firebase Authentication** untuk akun dan **Cloud Firestore** untuk profil, draft bersama, riwayat perubahan, serta kalender kerja. SQLite di perangkat tetap dipakai untuk draft offline dan antrean sinkronisasi. Aplikasi tidak memerlukan server API SIMPEL, server Cloud Run, service account, atau SMTP.
 
-- `src/lib/local/sqlite.ts` menyimpan draft dan antrean perubahan secara lokal agar pengguna dapat bekerja tanpa internet.
-- `src/lib/remote/api.ts` mengirim permintaan ke API pusat.
-- `src/lib/sync.ts` menyelaraskan perubahan lokal dengan API dan menangani konflik versi.
-- `server/firestore-index.cjs` adalah API pusat untuk login, draft bersama, admin, audit, dan kalender; API ini menyimpan data bersama ke Firestore.
-- `server/index.cjs` adalah API SQLite lama dan hanya disediakan sementara sebagai jalur pemulihan data lokal.
+Firebase mengirim email verifikasi dan tautan reset kata sandi memakai templat email Authentication. Alamat email dipakai untuk masuk. Username tetap unik dan dipakai sebagai nama akun di SIMPEL.
 
-Arsitektur penyimpanan sekarang adalah **SQLite lokal di perangkat → API SIMPEL → Firestore sebagai penyimpanan pusat**. Aplikasi tetap bisa menyimpan draft offline, sedangkan API memeriksa akses, mencatat perubahan, dan mengatur konflik sebelum data masuk ke Firestore. Rincian koleksi dan kredensial ada di [docs/arsitektur-penyimpanan.md](docs/arsitektur-penyimpanan.md).
+## Menjalankan aplikasi di komputer
 
-## Menjalankan aplikasi
+1. Buat aplikasi Web pada Firebase Console, aktifkan metode masuk **Email/Password**, dan siapkan Cloud Firestore.
+2. Salin `.env.example` menjadi `.env` jika file lokal belum ada. Tambahkan nilai `EXPO_PUBLIC_FIREBASE_*` dari **Firebase Console → Project settings → General → Your apps → Web app**. Jangan menyalin service account ke aplikasi.
+3. Biarkan `EXPO_PUBLIC_APP_URL` kosong untuk pengembangan lokal. Web memakai alamat yang sedang dibuka, sementara Android memakai halaman tindakan Firebase. Saat produksi, isi dengan domain website SIMPEL yang dapat dibuka pegawai dari perangkat mereka.
+4. Pasang `firestore.rules` pada project Firebase yang benar. Firebase CLI dapat memasangnya dengan `firebase deploy --only firestore:rules` setelah project dipilih.
+5. Jalankan `npx expo start` untuk web/Android, atau `npx expo start --web` untuk web saja.
 
-1. Salin `.env.example` menjadi `.env`, lalu atur alamat dan kredensial Firestore.
-2. Jalankan server SIMPEL dengan `npm run server`.
-3. Pada terminal lain, jalankan aplikasi web dengan `npm run web` atau Android dengan `npm run android`.
-4. Periksa perubahan dengan `npx tsc --noEmit` dan `npm run lint`.
+> **Jika file `.env` sudah ada:** jangan menimpa isinya. Tambahkan pengaturan Firebase baru dari `.env.example`, simpan, lalu mulai ulang Expo.
 
-## Bedanya alamat API dan alamat web
+Pastikan nama variabel memakai awalan `EXPO_PUBLIC_FIREBASE_`. Nama lama seperti `FIREBASE_WEB_API_KEY` dan `FIREBASE_PROJECT_ID` milik konfigurasi server tidak dibaca aplikasi web/Android. Service account, pengaturan SMTP, dan alamat API lama tidak perlu dipindahkan.
 
-SIMPEL punya dua alamat karena aplikasi dan penyimpanan datanya berjalan sebagai dua bagian berbeda:
+Lihat [langkah deployment Vercel dan GitHub](docs/panduan-proyek-lengkap.md#12-deployment-dan-scaling) untuk konfigurasi produksi.
 
-- **Alamat web** adalah alamat halaman SIMPEL yang dibuka pegawai lewat browser. Saat pengembangan di komputer sendiri, alamatnya biasanya `http://localhost:8081`. Tautan verifikasi email dan reset kata sandi juga akan membuka alamat ini, jadi penerima email harus bisa menjangkaunya.
-- **Alamat API** adalah alamat server SIMPEL yang menerima dan menyimpan akun, draft, sinkronisasi, konflik, audit, dan kalender hari libur. Saat pengembangan, server ini berjalan di port `4000`. Aplikasi menghubunginya memakai pengaturan `EXPO_PUBLIC_API_URL`.
+## Alamat web dan alamat Firebase
 
-Contoh paling sederhana bila server, web, dan browser berjalan di komputer yang sama:
+- **Alamat web** adalah tautan yang dibuka pegawai, misalnya alamat domain Vercel. Alamat ini perlu dimasukkan ke **Authorized domains** di Firebase Authentication.
+- **Firebase** adalah layanan yang dihubungi aplikasi untuk login dan menyimpan data. SIMPEL tidak memiliki alamat API tersendiri.
+
+Contoh pada pengembangan lokal:
 
 ```text
-Alamat web: http://localhost:8081
-Alamat API: http://localhost:4000
+Web SIMPEL: http://localhost:8081
+Auth dan database: project Firebase yang diatur pada EXPO_PUBLIC_FIREBASE_*
 ```
 
-`localhost` artinya “perangkat ini sendiri”. Karena itu, Android emulator memakai alamat khusus `http://10.0.2.2:4000` untuk menghubungi server yang berjalan di komputer Anda. Alamat ini sudah menjadi pilihan bawaan aplikasi Android.
+Nama `EXPO_PUBLIC_*` berarti nilainya ikut masuk ke aplikasi web/Android. Firebase Web API key dan ID project adalah konfigurasi klien, bukan password. Keamanan data ditentukan oleh Firestore Security Rules. Jangan pernah menaruh service account, private key, atau kata sandi di variabel `EXPO_PUBLIC_*`.
 
-Jika menjalankan aplikasi di ponsel Android fisik, `localhost` akan menunjuk ke ponsel itu sendiri, bukan komputer. Atur `EXPO_PUBLIC_API_URL` ke alamat komputer yang menjalankan server dan dapat dijangkau lewat jaringan, misalnya `http://192.168.1.20:4000`. Ponsel dan komputer perlu berada di jaringan yang saling terhubung. Untuk alamat web yang dibuka dari ponsel atau tautan email, gunakan alamat web yang juga dapat dijangkau ponsel, bukan `localhost`.
+## Akun admin pertama
 
-Pengaturan yang berkaitan:
+Project yang sudah memakai SIMPEL dapat melanjutkan dengan akun admin yang sudah ada, selama dokumen `users/{uid}` di Firestore memiliki `role: "admin"`, `active: true`, dan `email_verified_at`, serta `uid` sama dengan UID akun Firebase Authentication.
 
-- `EXPO_PUBLIC_API_URL`: alamat server data/API yang dipakai aplikasi. Jika dibiarkan kosong, web memakai `http://localhost:4000` dan Android emulator memakai `http://10.0.2.2:4000`.
-- `SIMPEL_PUBLIC_URL`: alamat halaman web SIMPEL. Server memasukkan alamat ini ke tautan verifikasi dan reset kata sandi. Untuk pengembangan di komputer yang sama, gunakan `http://localhost:8081`.
-- `SIMPEL_WEB_ORIGINS`: daftar alamat web yang diizinkan mengakses API, misalnya `http://localhost:8081`. Masukkan alamat web penuh sampai port, tanpa bagian halaman seperti `/login`.
+Untuk project Firebase baru, buat akun pertama melalui Firebase Authentication, lalu buat profil pengguna admin tersebut pada Firestore Console. Jangan memberi kemampuan kepada pengguna umum untuk menetapkan perannya sendiri. Setelah admin pertama tersedia, admin dapat membuat, mengaktifkan, dan membantu akun pegawai dari aplikasi.
 
-Untuk penggunaan kantor, ganti contoh lokal dengan alamat server dan web kantor yang benar. Contohnya, jika web dibuka di `https://simpel.kantor.go.id` dan API berada di `https://api.simpel.kantor.go.id`, gunakan alamat masing-masing tersebut pada pengaturannya. Alamat web harus dapat dibuka oleh pegawai dan penerima tautan email; alamat API harus dapat dijangkau aplikasi. Penggunaan produksi harus memakai HTTPS.
+## Email verifikasi dan reset
 
-API SIMPEL menyimpan data bersama di Firestore. Login memakai Firebase Authentication: Firebase memeriksa kata sandi, sedangkan profil, username, peran, dan status akun berada di Firestore. API menerima username atau email, mencari email akun dari indeks SIMPEL, lalu meminta Firebase Authentication memverifikasi kata sandi. Kata sandi tidak disimpan di Firestore.
+Email dikirim oleh Firebase Authentication; SIMPEL tidak menggunakan akun SMTP. Periksa templat verifikasi dan reset di **Firebase Console → Authentication → Templates**. Untuk membuka tindakan email di website SIMPEL, isi `EXPO_PUBLIC_APP_URL` dengan alamat website lengkap dan pastikan domain tersebut diizinkan pada Firebase Authentication. Biarkan kosong saat uji Android lokal agar tautan email memakai halaman tindakan Firebase, bukan `localhost` pada ponsel.
 
-Jika sudah ada akun dari versi login sebelumnya, percobaan masuk pertama dengan kata sandi yang benar akan memindahkan akun tersebut ke Firebase Authentication lalu menghapus hash lama dari profil Firestore. Untuk akun lama yang belum memverifikasi email, masuk dahulu dengan kata sandi lama kemudian pilih kirim ulang verifikasi pada halaman masuk. Tautan verifikasi atau reset dari versi lama tidak berlaku lagi.
+## Sinkronisasi dan batas waktu draft
 
-Sebelum menjalankan alur autentikasi, aktifkan penyedia **Email/Password** pada Firebase Console di bagian Authentication → Sign-in method. Tambahkan domain dari `SIMPEL_PUBLIC_URL` ke daftar domain yang diizinkan pada pengaturan Authentication, supaya tautan email SIMPEL dapat dibuat.
+SIMPEL menyimpan perubahan terlebih dahulu pada SQLite. Saat online, sinkronisasi membandingkan nomor versi di Firestore; bila perangkat lain atau admin sudah mengubah versi yang sama, kedua versi disimpan untuk ditinjau. Login Firebase yang sama dapat dipakai di web dan Android.
 
-Siapkan kredensial server berikut:
+Draft belum lengkap disembunyikan dari daftar pegawai setelah tiga hari kerja dari akhir perjalanan, dengan mengecualikan akhir pekan, libur nasional, dan penutupan kantor yang tercatat. Karena tidak ada server atau pekerjaan terjadwal, pemeriksaan batas waktu berjalan saat aplikasi dibuka dan tersambung ke Firestore. Admin tetap dapat melihat draft tersembunyi, memunculkannya kembali, atau menghapusnya.
 
-- `GOOGLE_APPLICATION_CREDENTIALS`: lokasi file service account Firebase/Google Cloud di komputer. Simpan file tersebut di luar folder project.
-- `FIREBASE_SERVICE_ACCOUNT_JSON`: isi JSON service account sebagai variabel rahasia. Pilihan ini sesuai untuk pengaturan environment di Vercel.
-- `FIREBASE_WEB_API_KEY`: nilai `apiKey` dari konfigurasi aplikasi web Firebase. API SIMPEL menggunakannya di server untuk meminta Firebase Authentication memeriksa login dan menyelesaikan kode verifikasi/reset. Simpan sebagai environment server; jangan beri awalan `EXPO_PUBLIC_` atau menaruhnya di aplikasi.
+## Keamanan dan batas rancangan langsung ke Firebase
 
-`FIREBASE_WEB_API_KEY` berbeda dari service account: API key mengarahkan permintaan ke project Firebase; service account memberi server akses admin. Keduanya diperlukan untuk operasi SIMPEL. `authDomain` dan `appId` tidak dipakai aplikasi SIMPEL saat ini karena web dan Android mengirim autentikasi melalui API SIMPEL. Jangan menaruh service account di `EXPO_PUBLIC_*`, source code, atau Git.
+- `firestore.rules` membatasi draft ke pemiliknya dan admin; pengguna biasa tidak dapat mengganti peran, status aktif, atau username sendiri.
+- Kata sandi hanya ditangani Firebase Authentication. Aplikasi tidak menyimpan kata sandi dalam Firestore.
+- SIMPEL menulis catatan perubahan bersama transaksi yang mengubah data, dan aturan memeriksa identitas serta peran pelakunya. Karena penulisan dilakukan dari aplikasi, catatan ini bukan log forensik yang dijamin oleh server milik SIMPEL. Kebutuhan log yang tidak dapat diubah atau proses terjadwal membutuhkan komponen backend tepercaya.
+- Perubahan admin membutuhkan koneksi internet. Ketika offline, draft lokal tetap bisa dibuka dan diedit, tetapi belum dapat mengubah akun, kalender, atau draft bersama.
 
-Koleksi SIMPEL hanya boleh diakses melalui API server. Aturan di `firestore.rules` menolak akses langsung dari aplikasi klien; Firebase Admin SDK di server tetap dapat mengakses Firestore dan harus memeriksa sesi serta peran sebelum setiap operasi. Aturan dapat dipasang ke project Firebase dengan Firebase CLI setelah project yang benar dipilih.
-
-## Admin pertama dan email
-
-Atur username, nama, email, dan kata sandi admin di variabel `SIMPEL_BOOTSTRAP_ADMIN_*` pada `.env`, kemudian jalankan `npm run server:bootstrap-admin` satu kali. Setelah itu hapus nilai bootstrap dari `.env`. Admin pertama dibuat aktif dan terverifikasi.
-
-Konfigurasikan SMTP untuk mengirim tautan verifikasi dan reset kata sandi. Tanpa SMTP, mode lokal menampilkan tautan sekali pakai pada log server dan layar admin. Pegawai yang mendaftar sendiri perlu memverifikasi email dan menunggu aktivasi admin. Akun yang dibuat admin akan menerima tautan pembuatan kata sandi saat diaktifkan.
-
-## Sinkronisasi dan tenggat draft
-
-Draft disimpan lokal saat offline dan dikirim saat jaringan tersedia. Konflik versi mempertahankan kedua salinan hingga pegawai atau admin memilih versi server, versi perangkat, atau menyimpan gabungan. Perubahan admin dicatat terpisah dalam audit.
-
-Draft yang belum lengkap disembunyikan dari daftar pegawai setelah lewat tiga hari kerja dari tanggal akhir perjalanan. Sabtu, Minggu, libur nasional, dan penutupan kantor pada kalender tidak dihitung. Draft tersembunyi tetap tampil di panel admin sampai admin menghapusnya; pegawai dapat mengajukan permintaan pemulihan. Kalender awal mencakup hari libur nasional 2026–2027.
-
-## Pengaturan server lainnya
-
-- `FIREBASE_PROJECT_ID`: Project ID Firebase, terutama untuk Firestore Emulator.
-- `FIREBASE_WEB_API_KEY`: API key aplikasi web Firebase, dipakai server untuk Firebase Authentication.
-- `FIRESTORE_EMULATOR_HOST`: alamat emulator Firestore jika dipakai, misalnya `127.0.0.1:8080`.
-- `SIMPEL_DB_PATH`: hanya digunakan oleh server SQLite lama (`npm run server:sqlite-legacy`).
-- `SIMPEL_SMTP_HOST`, `SIMPEL_SMTP_PORT`, `SIMPEL_SMTP_USER`, `SIMPEL_SMTP_PASSWORD`, `SIMPEL_SMTP_SECURE`, `SIMPEL_SMTP_FROM`: pengaturan email.
-
-Sebelum pilot kantor, pasang server pada lingkungan yang memakai HTTPS, atur origin web sesuai alamat sebenarnya, siapkan SMTP, dan amankan cadangan Firestore.
+Jangan gunakan project produksi untuk percobaan aturan. Siapkan project Firebase terpisah untuk pengembangan, lalu pastikan rules sudah terpasang sebelum aplikasi dibuka oleh pegawai.

@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { Link, useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText as Text } from '../components/app-text';
-import { apiRequest } from '../lib/remote/api';
+import { firebaseErrorMessage, listHiddenDrafts } from '../lib/cloud';
 import { useSession } from '../lib/session';
 import { restoreRequestedDraft } from '../lib/sync';
 
@@ -13,15 +13,15 @@ export default function RestoreRequestsScreen() {
   const session = useSession();
   const [drafts, setDrafts] = useState<HiddenDraft[]>([]); const [loading, setLoading] = useState(true); const [pendingId, setPendingId] = useState(''); const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
-    try { const result = await apiRequest<{ drafts: HiddenDraft[] }>('/api/drafts/hidden', { token: session.token }); setDrafts(result.drafts); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Daftar draft tersembunyi tidak dapat dimuat.'); }
+    try { if (!session.user) return; setDrafts(await listHiddenDrafts(session.user)); }
+    catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setLoading(false); }
-  }, [session.token]);
+  }, [session.user]);
   useFocusEffect(useCallback(() => { setLoading(true); void refresh(); }, [refresh]));
   const request = async (draft: HiddenDraft) => {
     setPendingId(draft.id); setMessage('');
-    try { const result = await restoreRequestedDraft(session.token, draft.id); setMessage(result.message); await refresh(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Permintaan belum berhasil dikirim.'); }
+    try { if (!session.user) return; const result = await restoreRequestedDraft(session.user, draft.id); setMessage(result); await refresh(); }
+    catch (error) { setMessage(firebaseErrorMessage(error)); }
     finally { setPendingId(''); }
   };
   return <ScrollView contentContainerStyle={styles.page}>
