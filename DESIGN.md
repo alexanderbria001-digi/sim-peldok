@@ -284,6 +284,18 @@ components:
     padding: 64px
 ---
 
+## Panduan khusus tampilan SIMPEL-DOK
+
+Bagian berikut menjadi panduan yang berlaku untuk antarmuka SIMPEL-DOK saat ini. Spesifikasi di bawah ini mengadaptasi struktur dan penggunaan card dari referensi [21st.dev](https://21st.dev/), sementara uraian setelah bagian ini adalah catatan referensi desain asal Airtable.
+
+- Latar utama semua halaman web dan Android berwarna putih bersih.
+- Gunakan Manrope Variable untuk judul dan Inter Variable untuk teks isi serta formulir. Font tersedia lokal agar tampil konsisten pada web dan Android.
+- Gunakan biru tua untuk kepala halaman dan aksen biru pada kartu; hijau mint/terang menjadi pasangan aksen dan indikator **Siap cetak**. Gunakan merah untuk **Belum selesai**.
+- Kartu carousel Perjadin, SK, dan ST memakai aksen hijau, biru, dan kuning lembut secara berurutan; kartu aktif memakai warna aksen bersama latar tint.
+- Perpindahan jenis dokumen pada carousel memakai geser-pudar singkat agar perubahan isi terasa jelas tanpa menghambat pengguna.
+- Pertahankan kontras teks, batas card yang jelas, dan kedalaman ringan pada kepala card; gunakan ruang dengan hemat agar informasi kerja tetap menjadi fokus.
+- Terapkan pola kepala/konten, indikator status, dan card berlapis secara konsisten. Bangun dengan komponen Expo/React Native agar pola yang sama bekerja di web dan Android.
+
 ## Overview
 
 Airtable's marketing surfaces are quietly editorial. The base atmosphere is white canvas, dark ink type, generous whitespace, and a near-black pill CTA — nothing is fighting for attention until a section needs to. The brand voltage doesn't come from gradient washes or accent walls; it comes from **full-bleed signature cards** in `{colors.signature-coral}`, `{colors.signature-forest}`, and `{colors.surface-dark}` that punctuate long-scroll explainer pages every two or three screens. Between those signature bands, the page reads like a print magazine: a headline, supporting copy, a small image cluster, then breathing room.

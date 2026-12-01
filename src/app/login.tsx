@@ -35,11 +35,11 @@ export default function LoginScreen() {
     finally { setBusy(false); }
   };
 
-  return <AuthFrame eyebrow="RUANG KERJA PEGAWAI" title="Masuk ke SIMPEL" description="Gunakan email terdaftar dan kata sandi akun kantor Anda.">
+  return <AuthFrame eyebrow="RUANG KERJA PEGAWAI" title="Masuk ke SIMPEL-DOK" description="Gunakan email terdaftar dan kata sandi akun kantor Anda.">
     {error ? <AuthMessage kind="error">{error}</AuthMessage> : null}
     {needsVerification ? <Pressable style={styles.resend} disabled={busy} onPress={() => void resend()}><Text style={styles.link}>{busy ? 'Mengirim tautan…' : 'Kirim ulang verifikasi email'}</Text></Pressable> : null}
     {resendNotice ? <AuthMessage kind="info">{resendNotice}</AuthMessage> : null}
-    <AuthField label="Email" placeholder="nama@kantor.go.id" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" returnKeyType="next" />
+    <AuthField label="Email" placeholder="Contoh: nama@gmail.com" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" returnKeyType="next" />
     <AuthField label="Kata sandi" placeholder="Masukkan kata sandi" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={() => void submit()} />
     <Link href="/forgot-password" asChild><Pressable style={styles.linkRow}><Text style={styles.link}>Lupa kata sandi?</Text></Pressable></Link>
     <AuthButton label={busy ? 'Memeriksa akun…' : 'Masuk'} disabled={busy || !email.trim() || !password} onPress={() => void submit()} />

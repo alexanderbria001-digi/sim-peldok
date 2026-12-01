@@ -26,6 +26,7 @@ import { deleteApp } from 'firebase/app';
 import { auth, createSecondaryFirebaseApp, createTemporaryPassword, db, emailActionUrl, firebaseConfigured } from './firebase';
 import { isPastDeadline, nationalHolidaySeed, reportDateToIso, reportDeadline } from './business-days';
 import { isComplete, type EmployeeProfile, type ReportDraft } from './report';
+import type { CalendarEntry } from './calendar';
 import type { LocalConflict, SessionUser } from './local/sqlite';
 import * as Crypto from 'expo-crypto';
 
@@ -106,7 +107,7 @@ export async function updateEmailVerified(uid: string, verified: boolean) {
   if (!verified) return;
   const userRef = doc(db, 'users', uid);
   const snapshot = await getDocFromServer(userRef);
-  if (!snapshot.exists()) throw new Error('Profil akun SIMPEL tidak ditemukan.');
+  if (!snapshot.exists()) throw new Error('Profil akun SIMPEL-DOK tidak ditemukan.');
   if (snapshot.get('email_verified_at')) return;
   await updateDoc(userRef, { email_verified_at: timestamp(), updated_at: timestamp() });
 }
@@ -374,7 +375,7 @@ export async function pushCloudDraft(report: ReportDraft, ownerId: string, baseV
 }
 
 function changedFields(before: ReportDraft | undefined, after: ReportDraft) {
-  const keys: (keyof ReportDraft)[] = ['identityMode', 'employeeName', 'nip', 'position', 'taskNumber', 'purpose', 'village', 'district', 'tripStart', 'tripEnd', 'titleYear', 'reportDate', 'place', 'activities'];
+  const keys: (keyof ReportDraft)[] = ['identityMode', 'employeeName', 'nip', 'position', 'taskNumber', 'purpose', 'village', 'villageType', 'district', 'tripStart', 'tripEnd', 'titleYear', 'reportDate', 'place', 'activities', 'documentationPhoto', 'documentationPhotos'];
   return keys.filter((key) => JSON.stringify(before?.[key]) !== JSON.stringify(after[key]));
 }
 
@@ -570,7 +571,7 @@ export async function saveHoliday(item: { date: string; name: string; kind: 'nat
   const ref = doc(db, 'holidays', item.date);
   const auditRef = newAuditRef();
   const batch = writeBatch(db);
-  batch.set(ref, { ...item, source: item.kind === 'national' ? 'Dikelola admin SIMPEL' : 'Penutupan kantor', updated_by_user_id: actor.id, updated_at: now, last_audit_id: auditRef.id });
+  batch.set(ref, { ...item, source: item.kind === 'national' ? 'Dikelola admin SIMPEL-DOK' : 'Penutupan kantor', updated_by_user_id: actor.id, updated_at: now, last_audit_id: auditRef.id });
   batch.set(auditRef, auditData(actor, 'holiday.calendar_updated', 'holiday', item.date, ['date', 'name', 'kind'], now));
   await batch.commit();
 }
@@ -585,4 +586,45 @@ export async function deleteHoliday(date: string, actor: SessionUser) {
   batch.delete(ref);
   batch.set(auditRef, auditData(actor, 'holiday.removed', 'holiday', date, ['date'], timestamp()));
   await batch.commit();
+}
+
+export async function listCloudCalendarEntries(actor: SessionUser): Promise<CalendarEntry[]> {
+  assertConfigured();
+  const rows = await getDocsFromServer(query(collection(db, 'calendarEntries'), where('owner_user_id', '==', actor.id)));
+  return rows.docs.map((item) => {
+    const value = item.data();
+    return {
+      id: item.id,
+      ownerUserId: String(value.owner_user_id ?? actor.id),
+      date: String(value.date ?? ''),
+      documentType: value.document_type === 'sk' || value.document_type === 'st' ? value.document_type : 'perjadin',
+      note: String(value.note ?? ''),
+      draftId: typeof value.draft_id === 'string' ? value.draft_id : null,
+      village: String(value.village ?? ''),
+      villageType: value.village_type === 'kelurahan' || value.village_type === 'desa' ? value.village_type : undefined,
+      district: String(value.district ?? ''),
+      createdAt: String(value.created_at ?? ''),
+      updatedAt: String(value.updated_at ?? ''),
+      deleted: Boolean(value.deleted),
+    };
+  });
+}
+
+export async function saveCloudCalendarEntry(entry: CalendarEntry, actor: SessionUser) {
+  assertConfigured();
+  await setDoc(doc(db, 'calendarEntries', entry.id), {
+    id: entry.id,
+    owner_user_id: actor.id,
+    date: entry.date,
+    document_type: entry.documentType,
+    note: entry.note,
+    draft_id: entry.draftId,
+    village: entry.village,
+    ...(entry.villageType ? { village_type: entry.villageType } : {}),
+    district: entry.district,
+    created_at: entry.createdAt,
+    updated_at: entry.updatedAt,
+    deleted: entry.deleted,
+    updated_by_user_id: actor.id,
+  });
 }

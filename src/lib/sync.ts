@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { listCloudConflicts, listCloudDrafts, pushCloudDraft, requestDraftRestore, resolveCloudConflict, updateUserProfile, type RemoteDraft } from './cloud';
-import { getDrafts, getLocalConflicts, getProfile, getSyncMetas, isProfileDirty, removeDraft, removeLocalConflict, saveDraft, saveLocalConflict, setProfileSyncState, setSyncMeta, type LocalConflict, type SessionUser, type SyncMeta } from './local/sqlite';
+import { listCloudCalendarEntries, listCloudConflicts, listCloudDrafts, pushCloudDraft, requestDraftRestore, resolveCloudConflict, saveCloudCalendarEntry, updateUserProfile, type RemoteDraft } from './cloud';
+import { getCalendarEntries, getDrafts, getLocalConflicts, getProfile, getSyncMetas, isProfileDirty, removeDraft, removeLocalConflict, saveCalendarEntry, saveDraft, saveLocalConflict, setCalendarEntrySyncState, setProfileSyncState, setSyncMeta, type LocalConflict, type SessionUser, type SyncMeta } from './local/sqlite';
 import type { ReportDraft } from './report';
 
 function cleanMeta(draft: RemoteDraft): SyncMeta {
@@ -105,6 +105,38 @@ export async function synchronizeDrafts(database: SQLiteDatabase, user: SessionU
     });
   }
   return { synced, conflicts: (await getLocalConflicts(database, user.role === 'admin' ? undefined : user.id)).length };
+}
+
+export async function synchronizeCalendarEntries(database: SQLiteDatabase, user: SessionUser) {
+  const [localEntries, remoteEntries] = await Promise.all([
+    getCalendarEntries(database, user.id),
+    listCloudCalendarEntries(user),
+  ]);
+  const localById = new Map(localEntries.map((entry) => [entry.id, entry]));
+  const remoteById = new Map(remoteEntries.map((entry) => [entry.id, entry]));
+  const localStates = await database.getAllAsync<{ id: string; sync_state: 'dirty' | 'clean' }>('SELECT id,sync_state FROM calendar_entries WHERE owner_user_id=?', user.id);
+  const stateById = new Map(localStates.map((row) => [row.id, row.sync_state]));
+  let synced = 0;
+
+  for (const remote of remoteEntries) {
+    const local = localById.get(remote.id);
+    if (local && stateById.get(remote.id) === 'dirty' && local.updatedAt > remote.updatedAt) {
+      await saveCloudCalendarEntry(local, user);
+      await setCalendarEntrySyncState(database, local.id, 'clean');
+      synced += 1;
+    } else {
+      await saveCalendarEntry(database, remote, { markDirty: false });
+      synced += local && local.updatedAt === remote.updatedAt ? 0 : 1;
+    }
+  }
+
+  for (const local of localEntries) {
+    if (remoteById.has(local.id)) continue;
+    await saveCloudCalendarEntry(local, user);
+    await setCalendarEntrySyncState(database, local.id, 'clean');
+    synced += 1;
+  }
+  return { synced };
 }
 
 export async function resolveDraftConflict(database: SQLiteDatabase, conflict: LocalConflict, user: SessionUser, strategy: 'server' | 'client' | 'merged', report?: ReportDraft) {

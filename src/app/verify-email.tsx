@@ -13,7 +13,7 @@ export default function VerifyEmailScreen() {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const verify = useCallback(async () => {
-    if (!params.oobCode) { setMessage('Tautan verifikasi tidak lengkap. Buka tautan dari email SIMPEL.'); setError(true); return; }
+    if (!params.oobCode) { setMessage('Tautan verifikasi tidak lengkap. Buka tautan dari email SIMPEL-DOK.'); setError(true); return; }
     setBusy(true); setError(false);
     try { const result = await verifyEmail(String(params.oobCode)); setMessage(result.message); }
     catch (reason) { setMessage(firebaseErrorMessage(reason)); setError(true); }

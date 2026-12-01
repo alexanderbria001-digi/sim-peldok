@@ -28,9 +28,10 @@ if (firestoreEmulator) {
 }
 
 const configuredAppUrl = process.env.EXPO_PUBLIC_APP_URL?.trim().replace(/\/$/, '');
+const browserOrigin = typeof window !== 'undefined' ? window.location?.origin : undefined;
 export const emailActionUrl = configuredAppUrl
   ? `${configuredAppUrl}/auth-action`
-  : typeof window !== 'undefined' ? `${window.location.origin}/auth-action` : undefined;
+  : browserOrigin ? `${browserOrigin}/auth-action` : undefined;
 
 export async function createTemporaryPassword() {
   const bytes = await Crypto.getRandomBytesAsync(32);

@@ -33,7 +33,7 @@ async function readCurrentUser(firebaseUser: User) {
   await reload(firebaseUser);
   if (!firebaseUser.emailVerified) throw withCode('auth/email_not_verified', 'Verifikasi email terlebih dahulu.');
   const record = await readUserRecord(firebaseUser.uid);
-  if (!record) throw new Error('Profil akun SIMPEL tidak ditemukan. Hubungi admin kantor.');
+  if (!record) throw new Error('Profil akun SIMPEL-DOK tidak ditemukan. Hubungi admin kantor.');
   if (!record.email_verified_at) {
     await firebaseUser.getIdToken(true);
     await updateEmailVerified(firebaseUser.uid, true);
@@ -137,6 +137,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(async (input: UserRegistration) => {
     if (!firebaseConfigured) throw new Error('Konfigurasi Firebase belum lengkap. Periksa environment lokal.');
+    const missingFields = [
+      ['username', input.username], ['email', input.email], ['nama lengkap', input.name],
+      ['NIP (isi - jika tidak ada)', input.nip], ['jabatan', input.position], ['kata sandi', input.password],
+    ].filter(([, value]) => !String(value).trim()).map(([label]) => label);
+    if (missingFields.length) throw new Error(`Semua isian wajib diisi. Lengkapi: ${missingFields.join(', ')}.`);
     if (input.password.length < 12) throw new Error('Kata sandi harus memiliki minimal 12 karakter.');
     const credential = await createUserWithEmailAndPassword(auth, input.email.trim().toLowerCase(), input.password);
     let profileSaved = false;

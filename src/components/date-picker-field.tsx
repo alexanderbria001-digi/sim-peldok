@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { AppText } from './app-text';
-import { colors } from '../lib/theme';
+import { colors, shadows } from '../lib/theme';
 import { parseDate, toIndonesianDate } from '../lib/report';
+import { calendarDateKey } from '../lib/calendar';
 
 type DateFormat = 'report' | 'iso';
 
@@ -12,6 +13,7 @@ type DatePickerFieldProps = {
   accessibilityLabel: string;
   format?: DateFormat;
   style?: StyleProp<ViewStyle>;
+  isDateMarked?: (dateKey: string) => boolean;
 };
 
 const weekdays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -50,7 +52,7 @@ function CalendarMark() {
   </View>;
 }
 
-export function DatePickerField({ value, onChangeText, accessibilityLabel, format = 'report', style }: DatePickerFieldProps) {
+export function DatePickerField({ value, onChangeText, accessibilityLabel, format = 'report', style, isDateMarked }: DatePickerFieldProps) {
   const selectedDate = useMemo(() => parsePickerDate(value, format), [format, value]);
   const [open, setOpen] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState(() => {
@@ -148,26 +150,30 @@ export function DatePickerField({ value, onChangeText, accessibilityLabel, forma
               const inCurrentMonth = date.getMonth() === visibleMonth.getMonth();
               const selected = sameDay(selectedDate, date);
               const isToday = sameDay(today, date);
+              const marked = inCurrentMonth && Boolean(isDateMarked?.(calendarDateKey(date)));
               return <Pressable
                 key={`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`}
                 accessibilityRole="button"
-                accessibilityLabel={toIndonesianDate(date)}
+                accessibilityLabel={`${toIndonesianDate(date)}${marked ? ', ada draft atau rencana Perjadin' : ''}`}
                 accessibilityState={{ selected, disabled: !inCurrentMonth }}
                 disabled={!inCurrentMonth}
                 onPress={() => selectDate(date)}
                 style={[styles.dayButton, selected && styles.selectedDay, isToday && !selected && styles.todayDay]}
               >
-                <AppText style={[
-                  styles.dayText,
-                  !inCurrentMonth && styles.outsideMonth,
-                  selected && styles.selectedDayText,
-                  isToday && !selected && styles.todayText,
-                ]}>
-                  {date.getDate()}
-                </AppText>
+                <View style={styles.dayContent}>
+                  <AppText style={[
+                    styles.dayText,
+                    !inCurrentMonth && styles.outsideMonth,
+                    selected && styles.selectedDayText,
+                    isToday && !selected && styles.todayText,
+                  ]}>{date.getDate()}</AppText>
+                  <View style={[styles.markedDayDot, marked && styles.markedDayDotVisible, marked && selected && styles.markedDayDotSelected]} />
+                </View>
               </Pressable>;
             })}
           </View>
+
+          <View style={styles.markedDateLegend}><View style={styles.markedDateLegendDot} /><AppText style={styles.markedDateLegendText}>Ada draft atau rencana Perjadin</AppText></View>
 
           <View style={styles.dialogFooter}>
             <AppText style={styles.selectionHint}>{selectedDate ? toIndonesianDate(selectedDate) : 'Belum ada tanggal dipilih'}</AppText>
@@ -182,7 +188,7 @@ export function DatePickerField({ value, onChangeText, accessibilityLabel, forma
 }
 
 const styles = StyleSheet.create({
-  field: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 12, backgroundColor: colors.surface },
+  field: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingHorizontal: 12, backgroundColor: colors.surface },
   fieldValue: { flex: 1, color: colors.inkSoft, fontSize: 14 },
   placeholder: { color: colors.mutedSoft },
   calendarMark: { width: 19, height: 18, borderWidth: 1.5, borderColor: colors.blueDeep, borderRadius: 4, paddingHorizontal: 3, paddingBottom: 3 },
@@ -192,7 +198,7 @@ const styles = StyleSheet.create({
   calendarDots: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   calendarDot: { width: 2.5, height: 2.5, borderRadius: 2, backgroundColor: colors.blue },
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, backgroundColor: 'rgba(0, 30, 43, 0.42)' },
-  dialog: { width: '100%', maxWidth: 380, padding: 20, borderWidth: 2, borderColor: colors.line, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 12, backgroundColor: colors.surface },
+  dialog: { width: '100%', maxWidth: 380, padding: 20, borderWidth: 2, borderColor: colors.line, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 15, backgroundColor: colors.surface, ...shadows.raised },
   dialogHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   dialogKicker: { color: colors.blueDeep, fontSize: 11, fontWeight: '600', letterSpacing: 0.3 },
   dialogTitle: { color: colors.ink, fontSize: 21, fontWeight: '500', marginTop: 3 },
@@ -205,13 +211,20 @@ const styles = StyleSheet.create({
   weekdayRow: { flexDirection: 'row', marginTop: 5 },
   weekday: { width: '14.2857%', paddingVertical: 8, color: colors.muted, fontSize: 11, fontWeight: '500', textAlign: 'center' },
   dayGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  dayButton: { width: '14.2857%', height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  dayButton: { width: '14.2857%', height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  dayContent: { alignItems: 'center', justifyContent: 'center', gap: 1 },
   dayText: { color: colors.inkSoft, fontSize: 14, textAlign: 'center' },
+  markedDayDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: 'transparent' },
+  markedDayDotVisible: { backgroundColor: colors.accent },
+  markedDayDotSelected: { backgroundColor: colors.surface },
   outsideMonth: { color: colors.mutedSoft },
   selectedDay: { backgroundColor: colors.accent },
   selectedDayText: { color: colors.surface, fontWeight: '600' },
   todayDay: { borderWidth: 1.5, borderColor: colors.blue },
   todayText: { color: colors.blueDeep, fontWeight: '600' },
+  markedDateLegend: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 7 },
+  markedDateLegendDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent },
+  markedDateLegendText: { color: colors.muted, fontSize: 10 },
   dialogFooter: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTopWidth: 1, borderTopColor: colors.line, marginTop: 8, paddingTop: 8 },
   selectionHint: { flex: 1, color: colors.muted, fontSize: 12 },
   todayButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8, backgroundColor: colors.blueSoft },

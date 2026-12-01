@@ -328,6 +328,30 @@ service cloud.firestore {
       allow delete: if adminUser();
     }
 
+    match /calendarEntries/{entryId} {
+      function validCalendarEntry(entry) {
+        return entry.id == entryId
+          && entry.owner_user_id == request.auth.uid
+          && entry.date is string
+          && entry.document_type in ['perjadin', 'sk', 'st']
+          && entry.note is string
+          && (entry.draft_id == null || entry.draft_id is string)
+          && entry.village is string
+          && entry.district is string
+          && entry.created_at is string
+          && entry.updated_at is string
+          && entry.deleted is bool
+          && entry.updated_by_user_id == request.auth.uid;
+      }
+
+      allow get, list: if activeUser() && resource.data.owner_user_id == request.auth.uid;
+      allow create: if activeUser() && validCalendarEntry(request.resource.data);
+      allow update: if activeUser()
+        && resource.data.owner_user_id == request.auth.uid
+        && validCalendarEntry(request.resource.data);
+      allow delete: if false;
+    }
+
     match /appSettings/{settingId} {
       allow get, list: if activeUser();
       allow create, update: if adminUser() && request.resource.data.updated_by_user_id == request.auth.uid;

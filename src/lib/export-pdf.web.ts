@@ -1,6 +1,7 @@
 import * as pdfMake from 'pdfmake/build/pdfmake';
 import * as pdfFonts from 'pdfmake/build/vfs_fonts';
 import type { Content, TDocumentDefinitions, TableCell } from 'pdfmake/interfaces';
+import { documentationLayout, documentationPhotoPages } from './documentation';
 import { createReportWorkbookLayout, outputFilename, type ReportDraft } from './report';
 
 type PdfCell = TableCell;
@@ -124,7 +125,31 @@ function makeActivityRows(report: ReportDraft): PdfCell[][] {
 
 type PdfPageCapture = { totalPages: number; pagesById: Map<string, number[]> };
 
-function createReportPdfDefinition(report: ReportDraft, scale: number, pageCapture: PdfPageCapture): TDocumentDefinitions {
+function createDocumentationSections(report: ReportDraft): Content[] {
+  const { margin, photoWidth, singlePhotoHeight, pairedPhotoHeight, photoGap, title, titleFontSize, titleLineHeight, titleGapLines } = documentationLayout;
+  return documentationPhotoPages(report).map((photos) => ({
+    pageSize: 'A4',
+    pageOrientation: 'portrait',
+    pageMargins: margin,
+    section: [
+      {
+        text: title,
+        alignment: 'center',
+        bold: true,
+        fontSize: titleFontSize,
+        margin: [0, 0, 0, titleLineHeight * titleGapLines],
+      },
+      ...photos.map((photo, index): Content => ({
+        image: `data:image/jpeg;base64,${photo.base64}`,
+        alignment: 'center',
+        fit: [photoWidth, photos.length === 1 ? singlePhotoHeight : pairedPhotoHeight],
+        margin: [0, index === 0 ? 0 : photoGap, 0, 0],
+      })),
+    ],
+  }));
+}
+
+function createReportPdfDefinition(report: ReportDraft, scale: number, pageCapture: PdfPageCapture, includeDocumentation: boolean): TDocumentDefinitions {
   const layout = createReportWorkbookLayout(report);
   const plainColumnWidths = getColumnWidths(layout.columnWidths, scale);
   const activityColumnWidths = getColumnWidths(layout.columnWidths, scale);
@@ -151,7 +176,6 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
   const afterSignatureRows = hasSignatureBlock
     ? makePlainRows(report, layout.signatureBlockEndRow + 1, layout.rows.length)
     : [];
-
   const content: TDocumentDefinitions['content'] = [
     withTrackingId('report-top', {
       table: { widths: plainColumnWidths, body: topRows },
@@ -188,6 +212,7 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
       tableAlignment: 'center',
       layout: plainTableLayout,
     })] : []),
+    ...(includeDocumentation ? createDocumentationSections(report) : []),
   ];
 
   return {
@@ -209,9 +234,9 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
   };
 }
 
-async function renderReportPdf(report: ReportDraft, scale: number) {
+async function renderReportPdf(report: ReportDraft, scale: number, includeDocumentation = true) {
   const pageCapture: PdfPageCapture = { totalPages: 0, pagesById: new Map() };
-  const document = createReportPdfDefinition(report, scale, pageCapture);
+  const document = createReportPdfDefinition(report, scale, pageCapture, includeDocumentation);
   const blob = await getPdfMakeApi().createPdf(document).getBlob();
   return { blob, pageCapture };
 }
@@ -247,13 +272,19 @@ export async function downloadPdfInBrowser(report: ReportDraft): Promise<void> {
   const virtualFileSystem = (pdfFonts as unknown as { default?: typeof pdfFonts }).default ?? pdfFonts;
   pdfMakeApi.addVirtualFileSystem(virtualFileSystem);
 
-  let renderedPdf = await renderReportPdf(report, 1);
-  if (signatureIsTheOnlySecondPage(renderedPdf.pageCapture)) {
-    for (let scale = 0.95; scale >= 0.7; scale = Number((scale - 0.05).toFixed(2))) {
-      renderedPdf = await renderReportPdf(report, scale);
-      if (signatureFitsOnOnePage(renderedPdf.pageCapture)) break;
+  let scale = 1;
+  let reportOnlyPdf = await renderReportPdf(report, scale, false);
+  if (signatureIsTheOnlySecondPage(reportOnlyPdf.pageCapture)) {
+    for (let candidateScale = 0.95; candidateScale >= 0.7; candidateScale = Number((candidateScale - 0.05).toFixed(2))) {
+      const candidate = await renderReportPdf(report, candidateScale, false);
+      if (signatureFitsOnOnePage(candidate.pageCapture)) {
+        scale = candidateScale;
+        reportOnlyPdf = candidate;
+        break;
+      }
     }
   }
+  const renderedPdf = documentationPhotoPages(report).length > 0 ? await renderReportPdf(report, scale) : reportOnlyPdf;
 
   downloadBlob(renderedPdf.blob, outputFilename(report, 'pdf'));
 }

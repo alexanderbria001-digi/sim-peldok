@@ -1,8 +1,7 @@
 import { createElement, useState, type ChangeEvent, type CSSProperties } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { DateTimePicker } from '@expo/ui/community/datetime-picker';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText } from './app-text';
-import { colors } from '../lib/theme';
+import { colors, shadows } from '../lib/theme';
 
 type TimePickerFieldProps = {
   value: string;
@@ -18,15 +17,11 @@ function parseTime(value: string) {
   return hours <= 23 && minutes <= 59 ? { hours, minutes } : null;
 }
 
-function formatStoredTime(date: Date) {
-  return `${String(date.getHours()).padStart(2, '0')}.${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
-function pickerDate(value: string) {
+function pickerTime(value: string) {
   const selectedTime = parseTime(value);
   const date = new Date();
   date.setHours(selectedTime?.hours ?? date.getHours(), selectedTime?.minutes ?? date.getMinutes(), 0, 0);
-  return date;
+  return { hours: date.getHours(), minutes: date.getMinutes() };
 }
 
 function browserTime(value: string) {
@@ -43,10 +38,10 @@ function ClockMark() {
 
 export function TimePickerField({ value, onChangeText, accessibilityLabel }: TimePickerFieldProps) {
   const [open, setOpen] = useState(false);
-  const [pendingTime, setPendingTime] = useState(() => pickerDate(value));
+  const [pendingTime, setPendingTime] = useState(() => pickerTime(value));
 
   const openPicker = () => {
-    setPendingTime(pickerDate(value));
+    setPendingTime(pickerTime(value));
     setOpen(true);
   };
 
@@ -57,7 +52,7 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
       minWidth: 0,
       minHeight: 48,
       border: `1px solid ${colors.line}`,
-      borderRadius: 6,
+      borderRadius: 9,
       padding: '9px 12px',
       color: value ? colors.inkSoft : colors.mutedSoft,
       backgroundColor: colors.surface,
@@ -92,25 +87,10 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
       <ClockMark />
     </Pressable>
 
-    {open && Platform.OS === 'android' && <DateTimePicker
-      value={pendingTime}
-      mode="time"
-      is24Hour
-      presentation="dialog"
-      accentColor={colors.blue}
-      positiveButton={{ label: 'Pilih' }}
-      negativeButton={{ label: 'Batal' }}
-      onValueChange={(_event, selectedTime) => {
-        setOpen(false);
-        onChangeText(formatStoredTime(selectedTime));
-      }}
-      onDismiss={() => setOpen(false)}
-    />}
-
-    {Platform.OS === 'ios' && <Modal
+    <Modal
       visible={open}
       transparent
-      animationType="fade"
+      animationType="none"
       onRequestClose={() => setOpen(false)}
       statusBarTranslucent
     >
@@ -123,16 +103,23 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
         />
         <View style={styles.dialog} accessibilityViewIsModal>
           <AppText accessibilityRole="header" style={styles.dialogTitle}>Pilih waktu</AppText>
-          <DateTimePicker
-            value={pendingTime}
-            mode="time"
-            display="spinner"
-            locale="id_ID"
-            themeVariant="light"
-            accentColor={colors.blue}
-            style={styles.picker}
-            onValueChange={(_event, selectedTime) => setPendingTime(selectedTime)}
-          />
+          <AppText style={styles.selectedTime}>{String(pendingTime.hours).padStart(2, '0')}.{String(pendingTime.minutes).padStart(2, '0')}</AppText>
+          <View style={styles.numberPickers}>
+            <NumberColumn
+              label="Jam"
+              values={Array.from({ length: 24 }, (_, hour) => hour)}
+              value={pendingTime.hours}
+              format={(hour) => String(hour).padStart(2, '0')}
+              onSelect={(hours) => setPendingTime((current) => ({ ...current, hours }))}
+            />
+            <NumberColumn
+              label="Menit"
+              values={Array.from({ length: 60 }, (_, minute) => minute)}
+              value={pendingTime.minutes}
+              format={(minute) => String(minute).padStart(2, '0')}
+              onSelect={(minutes) => setPendingTime((current) => ({ ...current, minutes }))}
+            />
+          </View>
           <View style={styles.dialogActions}>
             <Pressable
               accessibilityRole="button"
@@ -144,7 +131,7 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
             <Pressable
               accessibilityRole="button"
               onPress={() => {
-                onChangeText(formatStoredTime(pendingTime));
+                onChangeText(`${String(pendingTime.hours).padStart(2, '0')}.${String(pendingTime.minutes).padStart(2, '0')}`);
                 setOpen(false);
               }}
               style={({ pressed }) => [styles.confirmButton, pressed && styles.confirmPressed]}
@@ -154,12 +141,41 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
           </View>
         </View>
       </View>
-    </Modal>}
+    </Modal>
   </>;
 }
 
+type NumberColumnProps = {
+  label: string;
+  values: number[];
+  value: number;
+  format: (value: number) => string;
+  onSelect: (value: number) => void;
+};
+
+function NumberColumn({ label, values, value, format, onSelect }: NumberColumnProps) {
+  return <View style={styles.numberColumn}>
+    <AppText style={styles.columnLabel}>{label}</AppText>
+    <ScrollView style={styles.numberList} contentContainerStyle={styles.numberGrid} showsVerticalScrollIndicator>
+      {values.map((item) => {
+        const selected = item === value;
+        return <Pressable
+          key={item}
+          accessibilityRole="button"
+          accessibilityLabel={`${format(item)} ${label.toLowerCase()}`}
+          accessibilityState={{ selected }}
+          onPress={() => onSelect(item)}
+          style={[styles.numberOption, selected && styles.numberOptionSelected]}
+        >
+          <AppText style={[styles.numberText, selected && styles.numberTextSelected]}>{format(item)}</AppText>
+        </Pressable>;
+      })}
+    </ScrollView>
+  </View>;
+}
+
 const styles = StyleSheet.create({
-  field: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 12, backgroundColor: colors.surface },
+  field: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingHorizontal: 12, backgroundColor: colors.surface },
   fieldPressed: { backgroundColor: colors.blueSoft, borderColor: colors.blue },
   fieldValue: { flex: 1, color: colors.inkSoft, fontSize: 14 },
   placeholder: { color: colors.mutedSoft },
@@ -167,14 +183,23 @@ const styles = StyleSheet.create({
   clockHandVertical: { position: 'absolute', top: 3, width: 1.5, height: 5, backgroundColor: colors.blueDeep },
   clockHandHorizontal: { position: 'absolute', top: 7, left: 8, width: 5, height: 1.5, backgroundColor: colors.accent },
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, backgroundColor: 'rgba(0, 30, 43, 0.42)' },
-  dialog: { width: '100%', maxWidth: 380, padding: 18, borderWidth: 2, borderColor: colors.line, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 12, backgroundColor: colors.surface },
+  dialog: { width: '100%', maxWidth: 380, padding: 18, borderWidth: 2, borderColor: colors.line, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 15, backgroundColor: colors.surface, ...shadows.raised },
   dialogTitle: { color: colors.ink, fontSize: 20, fontWeight: '500' },
-  picker: { height: 220, alignSelf: 'center' },
+  selectedTime: { marginTop: 5, color: colors.blueDeep, fontSize: 26, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  numberPickers: { flexDirection: 'row', gap: 12, height: 300, marginTop: 14 },
+  numberColumn: { flex: 1, minWidth: 0 },
+  columnLabel: { marginBottom: 6, color: colors.muted, fontSize: 12, fontWeight: '600' },
+  numberList: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 10 },
+  numberGrid: { flexDirection: 'row', flexWrap: 'wrap', padding: 5 },
+  numberOption: { width: '25%', minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7 },
+  numberOptionSelected: { backgroundColor: colors.blueDeep },
+  numberText: { color: colors.inkSoft, fontSize: 14, fontVariant: ['tabular-nums'] },
+  numberTextSelected: { color: colors.surface, fontWeight: '600' },
   dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 },
-  cancelButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1, borderColor: colors.line, borderRadius: 6 },
+  cancelButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1, borderColor: colors.line, borderRadius: 9 },
   actionPressed: { backgroundColor: colors.blueSoft, borderColor: colors.blue },
   cancelText: { color: colors.inkSoft, fontSize: 13, fontWeight: '500' },
-  confirmButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 6, backgroundColor: colors.blueDeep },
+  confirmButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 9, backgroundColor: colors.blueDeep },
   confirmPressed: { backgroundColor: colors.ink },
   confirmText: { color: colors.surface, fontSize: 13, fontWeight: '500' },
 });

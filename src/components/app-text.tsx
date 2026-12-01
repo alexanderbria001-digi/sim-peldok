@@ -14,11 +14,12 @@ function opticalSize(style: TextStyle | null | undefined) {
 
 function fontStyle(style: TextStyle | null | undefined): TextStyle {
   const fontSize = style?.fontSize;
+  const display = typeof fontSize === 'number' && fontSize >= 24;
   const readableFontSize = typeof fontSize === 'number' && fontSize < 11 ? 11 : fontSize;
   const minimumLineHeight = typeof readableFontSize === 'number' ? Math.ceil(readableFontSize * 1.2) : undefined;
   return {
-    fontFamily: 'InterVariable',
-    fontVariationSettings: `\'opsz\' ${opticalSize(style)}`,
+    fontFamily: display ? 'ManropeVariable' : 'InterVariable',
+    fontVariationSettings: display ? undefined : "'opsz' " + opticalSize(style),
     ...(readableFontSize !== undefined ? { fontSize: readableFontSize } : {}),
     ...(minimumLineHeight !== undefined && style?.lineHeight !== undefined && style.lineHeight < minimumLineHeight
       ? { lineHeight: minimumLineHeight }

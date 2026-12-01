@@ -8,25 +8,37 @@ import { firebaseErrorMessage, useSession } from '../lib/session';
 
 export default function RegisterScreen() {
   const { register } = useSession();
-  const [fields, setFields] = useState({ username: '', email: '', name: '', nip: '-', position: '', password: '' });
-  const [message, setMessage] = useState(''); const [busy, setBusy] = useState(false);
-  const update = (key: keyof typeof fields, value: string) => setFields((current) => ({ ...current, [key]: value }));
+  const [fields, setFields] = useState({ username: '', email: '', name: '', nip: '', position: '', password: '' });
+  const [message, setMessage] = useState(''); const [messageKind, setMessageKind] = useState<'error' | 'success'>('error'); const [busy, setBusy] = useState(false);
+  const update = (key: keyof typeof fields, value: string) => { setFields((current) => ({ ...current, [key]: value })); setMessage(''); };
   const submit = async () => {
-    setBusy(true); setMessage('');
+    setMessage('');
+    const requiredFields: [keyof typeof fields, string][] = [
+      ['username', 'Username unik'], ['email', 'Email pemulihan'], ['name', 'Nama lengkap'],
+      ['nip', 'NIP (isi - jika tidak ada)'], ['position', 'Jabatan'], ['password', 'Kata sandi'],
+    ];
+    const missing = requiredFields.filter(([key]) => !fields[key].trim()).map(([, label]) => label);
+    if (missing.length) {
+      setMessageKind('error');
+      setMessage(`Semua isian wajib diisi. Lengkapi: ${missing.join(', ')}.`);
+      return;
+    }
+    setBusy(true);
     try {
       const result = await register(fields);
+      setMessageKind('success');
       setMessage(result.message);
-    } catch (reason) { setMessage(firebaseErrorMessage(reason)); }
+    } catch (reason) { setMessageKind('error'); setMessage(firebaseErrorMessage(reason)); }
     finally { setBusy(false); }
   };
-  return <AuthFrame eyebrow="PENDAFTARAN PEGAWAI" title="Buat akun SIMPEL" description="Email perlu diverifikasi dan akun menunggu aktivasi admin kantor.">
-    {message ? <AuthMessage kind="info">{message}</AuthMessage> : null}
-    <AuthField label="Username unik" placeholder="contoh: nama.pegawai" value={fields.username} onChangeText={(value) => update('username', value)} autoComplete="username" />
-    <AuthField label="Email pemulihan" placeholder="nama@kantor.go.id" value={fields.email} onChangeText={(value) => update('email', value)} keyboardType="email-address" autoComplete="email" />
-    <AuthField label="Nama lengkap" placeholder="Nama pegawai" value={fields.name} onChangeText={(value) => update('name', value)} autoComplete="name" />
-    <AuthField label="NIP" placeholder="NIP atau -" value={fields.nip} onChangeText={(value) => update('nip', value)} />
-    <AuthField label="Jabatan" placeholder="Jabatan pegawai" value={fields.position} onChangeText={(value) => update('position', value)} />
-    <AuthField label="Kata sandi" placeholder="Minimal 12 karakter" value={fields.password} onChangeText={(value) => update('password', value)} secureTextEntry autoComplete="new-password" />
+  return <AuthFrame eyebrow="PENDAFTARAN PEGAWAI" title="Buat akun SIMPEL-DOK" description="Semua kolom wajib diisi. Isi - pada NIP jika tidak tersedia. Email perlu diverifikasi dan akun menunggu aktivasi admin kantor.">
+    {message ? <AuthMessage kind={messageKind}>{message}</AuthMessage> : null}
+    <AuthField label="Username unik" requiredIndicator placeholder="contoh: nama.pegawai" value={fields.username} onChangeText={(value) => update('username', value)} autoComplete="username" />
+    <AuthField label="Email pemulihan" requiredIndicator placeholder="nama@kantor.go.id" value={fields.email} onChangeText={(value) => update('email', value)} keyboardType="email-address" autoComplete="email" />
+    <AuthField label="Nama lengkap" requiredIndicator placeholder="Nama pegawai" value={fields.name} onChangeText={(value) => update('name', value)} autoComplete="name" />
+    <AuthField label="NIP" requiredIndicator placeholder="NIP atau -" value={fields.nip} onChangeText={(value) => update('nip', value)} />
+    <AuthField label="Jabatan" requiredIndicator placeholder="Jabatan pegawai" value={fields.position} onChangeText={(value) => update('position', value)} />
+    <AuthField label="Kata sandi" requiredIndicator placeholder="Minimal 12 karakter" value={fields.password} onChangeText={(value) => update('password', value)} secureTextEntry autoComplete="new-password" />
     <AuthButton label={busy ? 'Membuat akun…' : 'Daftar'} disabled={busy} onPress={() => void submit()} />
     <Link href="/login" asChild><Pressable style={styles.back}><Text style={styles.link}>Sudah punya akun? Masuk</Text></Pressable></Link>
   </AuthFrame>;

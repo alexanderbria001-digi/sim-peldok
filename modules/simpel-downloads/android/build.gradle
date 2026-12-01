@@ -1,0 +1,11 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'id.go.bpsmerangin.simpel'
+version = '1.0.0'
+
+android {
+  namespace 'id.go.bpsmerangin.simpel.downloads'
+}

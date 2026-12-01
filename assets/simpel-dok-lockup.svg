@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 960 288" fill="none" role="img" aria-labelledby="title">
+  <title id="title">Logo SIMPEL-DOK, Sistem Penyusunan E-Laporan, BPS Kabupaten Merangin</title>
+  <rect width="960" height="288" rx="18" fill="#FFFFFF"/>
+  <g transform="translate(12 16)">
+    <path d="M37 79h33M29 99h44M37 119h33" stroke="#2F6FED" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="190" cy="70" r="28" fill="#F7941D"/>
+    <path d="m194 48-17 25h12l-5 21 24-31h-13l8-15Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M88 51h48l29 29v97a8 8 0 0 1-8 8H88a8 8 0 0 1-8-8V59a8 8 0 0 1 8-8Z" fill="#FFFFFF" stroke="#10233A" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M136 51v22a8 8 0 0 0 8 8h21" fill="#2F6FED"/>
+    <path d="M136 51v22a8 8 0 0 0 8 8h21" stroke="#DCE8FF" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="97" y="113" fill="#10233A" font-family="Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="1.6">BPS</text>
+    <path d="M93 162h60" stroke="#D7E0EC" stroke-width="3" stroke-linecap="round"/>
+    <rect x="97" y="143" width="12" height="16" rx="3" fill="#2F6FED"/>
+    <rect x="117" y="132" width="12" height="27" rx="3" fill="#F7941D"/>
+    <rect x="137" y="118" width="12" height="41" rx="3" fill="#78B843"/>
+  </g>
+  <text x="310" y="123" font-family="Arial, sans-serif" font-size="66" font-weight="800" letter-spacing="1.2"><tspan fill="#10233A">SIMPEL</tspan><tspan fill="#78B843">-DOK</tspan></text>
+  <text x="314" y="164" fill="#394B5F" font-family="Arial, sans-serif" font-size="24" font-weight="400">Sistem Penyusunan E-Laporan</text>
+  <path d="M314 187h438" stroke="#D7E0EC" stroke-width="2"/>
+  <rect x="315" y="208" width="11" height="25" rx="3" fill="#2F6FED"/>
+  <rect x="331" y="198" width="11" height="35" rx="3" fill="#F7941D"/>
+  <rect x="347" y="188" width="11" height="45" rx="3" fill="#78B843"/>
+  <text x="374" y="211" fill="#10233A" font-family="Arial, sans-serif" font-size="18" font-weight="700" letter-spacing=".5">BPS</text>
+  <text x="374" y="234" fill="#394B5F" font-family="Arial, sans-serif" font-size="16">Kabupaten Merangin</text>
+</svg>

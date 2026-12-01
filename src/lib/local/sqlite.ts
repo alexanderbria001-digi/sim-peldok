@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { blankProfile, isComplete, type EmployeeProfile, type ReportDraft } from '../report';
+import type { CalendarEntry } from '../calendar';
 
 export async function initializeDatabase(database: SQLiteDatabase) {
   await database.execAsync(`
@@ -39,6 +40,13 @@ export async function initializeDatabase(database: SQLiteDatabase) {
       owner_user_id TEXT,
       created_at TEXT NOT NULL,
       local_merge_pending INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS calendar_entries (
+      id TEXT PRIMARY KEY NOT NULL,
+      owner_user_id TEXT,
+      updated_at TEXT NOT NULL,
+      sync_state TEXT NOT NULL DEFAULT 'dirty',
+      data TEXT NOT NULL
     );
   `);
   const columns = await database.getAllAsync<{ name: string }>('PRAGMA table_info(drafts)');
@@ -86,6 +94,26 @@ export async function removeDraft(database: SQLiteDatabase, id: string) {
   await database.runAsync('DELETE FROM drafts WHERE id = ?', id);
   await database.runAsync('DELETE FROM sync_meta WHERE draft_id = ?', id);
   await database.runAsync('DELETE FROM local_conflicts WHERE draft_id = ?', id);
+}
+
+export async function getCalendarEntries(database: SQLiteDatabase, ownerUserId?: string): Promise<CalendarEntry[]> {
+  const rows = ownerUserId
+    ? await database.getAllAsync<{ data: string }>('SELECT data FROM calendar_entries WHERE owner_user_id=? ORDER BY updated_at DESC', ownerUserId)
+    : await database.getAllAsync<{ data: string }>('SELECT data FROM calendar_entries ORDER BY updated_at DESC');
+  return rows.map((row) => JSON.parse(row.data) as CalendarEntry);
+}
+
+export async function saveCalendarEntry(database: SQLiteDatabase, entry: CalendarEntry, options: { markDirty?: boolean } = {}) {
+  const updated = options.markDirty === false ? entry : { ...entry, updatedAt: new Date().toISOString() };
+  await database.runAsync(`INSERT INTO calendar_entries (id,owner_user_id,updated_at,sync_state,data) VALUES (?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET owner_user_id=excluded.owner_user_id,updated_at=excluded.updated_at,
+    sync_state=excluded.sync_state,data=excluded.data`, updated.id, updated.ownerUserId, updated.updatedAt,
+  options.markDirty === false ? 'clean' : 'dirty', JSON.stringify(updated));
+  return updated;
+}
+
+export async function setCalendarEntrySyncState(database: SQLiteDatabase, id: string, syncState: 'dirty' | 'clean') {
+  await database.runAsync('UPDATE calendar_entries SET sync_state=? WHERE id=?', syncState, id);
 }
 
 export async function getProfile(database: SQLiteDatabase): Promise<EmployeeProfile> {

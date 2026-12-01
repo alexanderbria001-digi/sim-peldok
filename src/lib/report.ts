@@ -14,6 +14,14 @@ export type ActivityDateGroup = {
   activities: Activity[];
 };
 
+export type DestinationType = 'desa' | 'kelurahan';
+
+export type DocumentationPhoto = {
+  base64: string;
+  width: number;
+  height: number;
+};
+
 export type ReportDraft = {
   id: string;
   createdAt: string;
@@ -25,6 +33,7 @@ export type ReportDraft = {
   taskNumber: string;
   purpose: string;
   village: string;
+  villageType?: DestinationType | '';
   district: string;
   tripStart: string;
   tripEnd: string;
@@ -33,6 +42,8 @@ export type ReportDraft = {
   reportDate: string;
   place: string;
   activities: Activity[];
+  documentationPhoto?: DocumentationPhoto | null;
+  documentationPhotos?: DocumentationPhoto[];
 };
 
 export type EmployeeProfile = {
@@ -89,7 +100,8 @@ export function newReport(profile: EmployeeProfile = blankProfile): ReportDraft 
     taskNumber: '',
     purpose: '',
     village: '',
-    district: 'Bangko',
+    villageType: '',
+    district: '',
     tripStart: '',
     tripEnd: '',
     titleYear: String(today.getFullYear()),
@@ -97,6 +109,20 @@ export function newReport(profile: EmployeeProfile = blankProfile): ReportDraft 
     reportDate: date,
     place: '',
     activities: [newActivity()],
+    documentationPhotos: [],
+  };
+}
+
+export function duplicateReportDraft(draft: ReportDraft): ReportDraft {
+  const now = new Date().toISOString();
+  return {
+    ...draft,
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: now,
+    updatedAt: now,
+    activities: draft.activities.map((activity) => ({ ...activity, id: newActivity().id })),
+    documentationPhoto: null,
+    documentationPhotos: [],
   };
 }
 
@@ -169,7 +195,8 @@ export function missingRequired(report: ReportDraft): string[] {
   if (!report.position.trim()) missing.push('jabatan');
   if (!report.taskNumber.trim()) missing.push('nomor surat tugas');
   if (!report.purpose.trim()) missing.push('tujuan perjalanan dinas');
-  if (!(report.village ?? '').trim()) missing.push('desa tujuan');
+  if (report.villageType === '') missing.push('jenis wilayah tujuan');
+  if (!(report.village ?? '').trim()) missing.push('nama desa/kelurahan tujuan');
   if (!(report.district ?? '').trim()) missing.push('kecamatan tujuan');
   const tripStart = parseDate(report.tripStart);
   const tripEnd = parseDate(report.tripEnd);
@@ -194,6 +221,16 @@ export function missingRequired(report: ReportDraft): string[] {
     if (incomplete.length) missing.push(`rincian kegiatan ${index + 1}: ${incomplete.join(', ')}`);
   });
   return missing;
+}
+
+export function destinationTypeLabel(type?: DestinationType | ''): string {
+  if (type === '') return '';
+  return type === 'kelurahan' ? 'Kelurahan' : 'Desa';
+}
+
+export function destinationVillagePlaceholder(type?: DestinationType | ''): string {
+  if (type === '') return 'Pilih jenis wilayah terlebih dahulu';
+  return type === 'kelurahan' ? 'Contoh: Pematang Kandis' : 'Contoh: Langling';
 }
 
 function parseTime(input: string): number | null {
@@ -331,7 +368,7 @@ export function createWorkbookRows(report: ReportDraft): (string | number)[][] {
     ['', '', '2. Pejabat Pembuat Komitmen BPS Kab. Merangin di Bangko'],
     ['', '', '3. Kepala Subbagian Umum BPS Kab. Merangin di Bangko'],
     [],
-    ['', `Bersama ini saya laporkan Perjalanan Dinas ke Desa ${report.village ?? ''}, Kecamatan ${report.district ?? ''} sebagai berikut:`],
+    ['', `Bersama ini saya laporkan Perjalanan Dinas ke ${destinationTypeLabel(report.villageType) || 'Desa'} ${report.village ?? ''}, Kecamatan ${report.district ?? ''} sebagai berikut:`],
     [],
     ['  Nama/NIP', '', `: ${report.employeeName}/${report.nip}`],
     ['  Jabatan', '', `: ${report.position}`],

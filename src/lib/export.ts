@@ -3,6 +3,8 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx-js-style';
+import { saveAndroidExport } from './android-downloads';
+import { documentationPhotoPages } from './documentation';
 import { createReportWorkbookLayout, groupActivitiesByDate, outputFilename, reportHtml, type ReportDraft } from './report';
 
 export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'shared' | 'saved'> {
@@ -11,43 +13,65 @@ export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'sh
     await downloadPdfInBrowser(report);
     return 'downloaded';
   }
-  let file = await Print.printToFileAsync({ html: reportHtml(report), width: 842, height: 595, base64: false });
-  if (file.numberOfPages > 1) {
-    try {
-      const withoutSignature = await Print.printToFileAsync({
-        html: reportHtml(report, { includeSignature: false }),
-        width: 842,
-        height: 595,
-        base64: false,
-      });
-      const signatureIsTheOnlyOverflow = withoutSignature.numberOfPages === 1;
-      await discardTemporaryPdf(withoutSignature.uri);
+  const photoPages = documentationPhotoPages(report);
+  const filename = outputFilename(report, 'pdf');
+  const needsBase64 = Platform.OS === 'android' || photoPages.length > 0;
+  const file = await renderNativeReportPdf(report, needsBase64);
+  let sharedUri = file.uri;
 
-      if (signatureIsTheOnlyOverflow) {
-        for (let scale = 0.95; scale >= 0.7; scale = Number((scale - 0.05).toFixed(2))) {
-          const candidate = await Print.printToFileAsync({
-            html: reportHtml(report, { scale }),
-            width: 842,
-            height: 595,
-            base64: false,
-          });
-          if (candidate.numberOfPages === 1) {
-            await discardTemporaryPdf(file.uri);
-            file = candidate;
-            break;
-          }
-          await discardTemporaryPdf(candidate.uri);
-        }
+  if (needsBase64) {
+    try {
+      if (!file.base64) throw new Error('PDF sudah dibuat tetapi isinya tidak tersedia untuk disimpan.');
+      let base64 = file.base64;
+      if (photoPages.length > 0) {
+        const { appendDocumentationPages } = await import('./export-pdf-documentation');
+        base64 = await appendDocumentationPages(base64, photoPages);
       }
-    } catch {
-      // Keep the original PDF if the optional fit check cannot complete.
+      if (Platform.OS === 'android') {
+        await saveAndroidExport(filename, 'application/pdf', base64);
+        return 'downloaded';
+      }
+      if (!FileSystem.cacheDirectory) throw new Error('Penyimpanan sementara perangkat tidak tersedia.');
+      sharedUri = `${FileSystem.cacheDirectory}${filename}`;
+      await FileSystem.writeAsStringAsync(sharedUri, base64, { encoding: FileSystem.EncodingType.Base64 });
+    } finally {
+      await discardTemporaryPdf(file.uri);
     }
   }
   if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: outputFilename(report, 'pdf') });
+    await Sharing.shareAsync(sharedUri, { mimeType: 'application/pdf', dialogTitle: filename });
     return 'shared';
   }
   return 'saved';
+}
+
+async function renderNativeReportPdf(report: ReportDraft, base64: boolean): Promise<Print.FilePrintResult> {
+  const printReport = (options: Parameters<typeof reportHtml>[1], includeBase64: boolean) => Print.printToFileAsync({
+    html: reportHtml(report, options),
+    width: 842,
+    height: 595,
+    base64: includeBase64,
+  });
+  const original = await printReport({}, base64);
+  if (original.numberOfPages <= 1) return original;
+
+  try {
+    const withoutSignature = await printReport({ includeSignature: false }, false);
+    await discardTemporaryPdf(withoutSignature.uri);
+    if (withoutSignature.numberOfPages !== 1) return original;
+
+    for (let scale = 0.95; scale >= 0.7; scale = Number((scale - 0.05).toFixed(2))) {
+      const candidate = await printReport({ scale }, base64);
+      if (candidate.numberOfPages === 1) {
+        await discardTemporaryPdf(original.uri);
+        return candidate;
+      }
+      await discardTemporaryPdf(candidate.uri);
+    }
+  } catch {
+    // The report can still be exported at its original scale.
+  }
+  return original;
 }
 
 async function discardTemporaryPdf(uri: string) {
@@ -144,6 +168,10 @@ export async function exportXlsx(report: ReportDraft) {
     return;
   }
   const base64 = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' });
+  if (Platform.OS === 'android') {
+    await saveAndroidExport(filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64);
+    return;
+  }
   const uri = `${FileSystem.cacheDirectory}${filename}`;
   await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
   if (await Sharing.isAvailableAsync()) {

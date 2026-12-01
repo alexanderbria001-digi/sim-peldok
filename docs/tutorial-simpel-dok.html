@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10233a">
+  <title>Tutorial SIMPEL-DOK</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --navy: #10233a;
+      --navy-2: #183958;
+      --blue: #2f6fed;
+      --blue-soft: #eef4ff;
+      --green: #087a55;
+      --green-bright: #8ce4c2;
+      --green-soft: #e8f7f0;
+      --amber: #a66a08;
+      --amber-soft: #fff5de;
+      --red: #b42318;
+      --ink: #23364b;
+      --muted: #66798c;
+      --line: #d8e1eb;
+      --paper: #fff;
+      --page: #edf2f7;
+      --radius: 16px;
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 26px;
+      color: var(--ink);
+      background: var(--page);
+    }
+    button { font: inherit; }
+    .page { width: min(1240px, 100%); margin: 0 auto; }
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 18px;
+      margin: 0 2px 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark { display: block; width: 44px; height: 44px; border-radius: 12px; object-fit: contain; }
+    .brand-name { color: var(--navy); font-weight: 800; letter-spacing: .03em; }
+    .brand-subtitle { margin-top: 2px; color: var(--muted); font-size: 12px; }
+    .header-note { color: var(--muted); font-size: 12px; text-align: right; }
+    .video-frame {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(255px, .82fr) minmax(420px, 1.18fr);
+      gap: clamp(18px, 3vw, 38px);
+      min-height: 670px;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      padding: clamp(22px, 3.4vw, 48px);
+      border: 1px solid rgba(255,255,255,.16);
+      border-radius: 24px;
+      color: white;
+      background:
+        radial-gradient(circle at 4% 96%, rgba(8,122,85,.45), transparent 29%),
+        radial-gradient(circle at 98% 0%, rgba(47,111,237,.36), transparent 33%),
+        linear-gradient(135deg, #10233a 0%, #173854 100%);
+      box-shadow: 0 24px 60px rgba(16,35,58,.18);
+    }
+    .story { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+    .story-topline { display: flex; align-items: center; gap: 9px; margin-bottom: 25px; }
+    .story-mark { width: 7px; height: 7px; border-radius: 50%; background: var(--green-bright); box-shadow: 0 0 0 5px rgba(140,228,194,.12); }
+    .story-kicker { color: #a9c4db; font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+    .story-step {
+      align-self: flex-start;
+      margin-bottom: 13px;
+      padding: 6px 9px;
+      border: 1px solid rgba(140,228,194,.3);
+      border-radius: 7px;
+      color: var(--green-bright);
+      background: rgba(140,228,194,.08);
+      font-size: 11px;
+      font-weight: 750;
+      letter-spacing: .06em;
+    }
+    h1 { max-width: 500px; margin: 0; font-size: clamp(26px, 3.2vw, 43px); line-height: 1.08; letter-spacing: -.045em; }
+    .story-copy { max-width: 470px; margin: 16px 0 0; color: #d2deeb; font-size: clamp(13px, 1.25vw, 16px); line-height: 1.65; }
+    .story-tip {
+      max-width: 470px;
+      margin-top: 23px;
+      padding: 13px 14px;
+      border-left: 3px solid var(--green-bright);
+      border-radius: 0 10px 10px 0;
+      color: #eaf4f7;
+      background: rgba(255,255,255,.08);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .story-tip strong { color: var(--green-bright); }
+    .topic-tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 19px; }
+    .topic-tag { padding: 6px 9px; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; color: #cfdeeb; font-size: 10px; }
+    .mock-wrap { display: flex; min-width: 0; align-items: center; justify-content: center; perspective: 1200px; }
+    .app-window {
+      width: 100%;
+      max-width: 660px;
+      overflow: hidden;
+      border: 1px solid #d8e1eb;
+      border-radius: 15px;
+      color: var(--ink);
+      background: #f8fafc;
+      box-shadow: 0 22px 46px rgba(0,0,0,.24);
+      transform: rotateY(-2deg) rotateX(1deg);
+    }
+    .window-bar { display: flex; height: 32px; align-items: center; gap: 5px; padding: 0 12px; border-bottom: 1px solid #e1e8ef; background: #fff; }
+    .window-dot { width: 7px; height: 7px; border-radius: 50%; background: #cad4df; }
+    .window-address { width: min(48%, 270px); margin: 0 auto; padding: 4px 9px; border: 1px solid #e6ebf1; border-radius: 5px; color: #8291a2; background: #f7f9fb; font-size: 9px; text-align: center; }
+    .app-bar { display: flex; min-height: 43px; justify-content: space-between; align-items: center; padding: 0 15px; color: white; background: var(--navy); }
+    .app-lockup { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 800; letter-spacing: .04em; }
+    .app-lockup-mark { display: block; width: 25px; height: 25px; border-radius: 6px; object-fit: contain; }
+    .app-nav { display: flex; gap: 12px; color: #c4d2e1; font-size: 9px; }
+    .app-nav .active { color: var(--green-bright); }
+    .app-user { display: flex; align-items: center; gap: 6px; color: #dce7f1; font-size: 9px; }
+    .avatar { display: grid; width: 21px; height: 21px; place-items: center; border-radius: 50%; color: var(--navy); background: #d8e8f7; font-size: 8px; font-weight: 800; }
+    .mock-screen { min-height: 400px; padding: clamp(15px, 2.4vw, 26px); background: #fff; }
+    .scene-content { animation: sceneEnter .42s cubic-bezier(.2,.8,.25,1) both; }
+    @keyframes sceneEnter { from { opacity: 0; transform: translateY(9px) scale(.992); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .mini-eyebrow { color: var(--blue); font-size: 9px; font-weight: 800; letter-spacing: .14em; }
+    .mock-title { margin: 5px 0 4px; color: var(--navy); font-size: clamp(15px, 1.8vw, 22px); font-weight: 800; letter-spacing: -.035em; }
+    .mock-subtitle { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+    .mock-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+    .mock-badge { flex: none; padding: 5px 8px; border-radius: 6px; color: var(--green); background: var(--green-soft); font-size: 8px; font-weight: 800; letter-spacing: .04em; }
+    .mock-badge.blue { color: var(--blue); background: var(--blue-soft); }
+    .mock-badge.amber { color: var(--amber); background: var(--amber-soft); }
+    .mock-badge.red { color: var(--red); background: #feefed; }
+    .mock-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+    .mock-field { min-width: 0; }
+    .mock-label { display: block; margin-bottom: 4px; color: #40536a; font-size: 8px; font-weight: 700; }
+    .mock-input { display: flex; min-height: 30px; align-items: center; padding: 6px 8px; border: 1px solid #dbe3eb; border-radius: 6px; color: #354b61; background: #fff; font-size: 9px; }
+    .mock-input.muted { color: #94a1af; background: #f3f6f9; }
+    .mock-input.focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(47,111,237,.14); }
+    .mock-input.good { border-color: #82c9a7; background: #f5fbf7; }
+    .mock-help { margin-top: 4px; color: #7b8b9b; font-size: 7px; }
+    .mock-button { display: inline-flex; min-height: 31px; align-items: center; justify-content: center; margin-top: 12px; padding: 0 12px; border: 0; border-radius: 6px; color: #fff; background: var(--green); font-size: 9px; font-weight: 800; }
+    .mock-button.blue { background: var(--blue); }
+    .mock-button.ghost { border: 1px solid #d4deea; color: #496078; background: #fff; }
+    .highlight { position: relative; animation: glow 1.9s ease-in-out infinite; }
+    @keyframes glow { 0%,100% { box-shadow: 0 0 0 0 rgba(140,228,194,0); } 50% { box-shadow: 0 0 0 5px rgba(140,228,194,.26); } }
+    .notice { margin-top: 11px; padding: 8px 10px; border-left: 3px solid var(--blue); border-radius: 0 7px 7px 0; color: #4b6078; background: var(--blue-soft); font-size: 8px; line-height: 1.45; }
+    .notice.green { border-color: var(--green); background: var(--green-soft); }
+    .notice.amber { border-color: #e2a331; background: var(--amber-soft); }
+    .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 11px; }
+    .choice { padding: 9px; border: 1px solid #d9e2eb; border-radius: 8px; background: #fff; }
+    .choice.selected { border-color: var(--green); background: var(--green-soft); }
+    .choice-title { display: flex; align-items: center; gap: 6px; color: var(--navy); font-size: 9px; font-weight: 800; }
+    .radio { width: 10px; height: 10px; border: 1.5px solid #a9b7c5; border-radius: 50%; }
+    .selected .radio { border: 3px solid var(--green); }
+    .choice-copy { margin: 4px 0 0 16px; color: var(--muted); font-size: 7px; }
+    .field-stack { display: grid; gap: 7px; }
+    .activity { margin-top: 9px; padding: 9px; border: 1px solid #d9e2eb; border-left: 3px solid var(--blue); border-radius: 7px; background: #fff; }
+    .activity-top { display: flex; justify-content: space-between; gap: 8px; color: var(--navy); font-size: 8px; font-weight: 800; }
+    .activity-fields { display: grid; grid-template-columns: .85fr .8fr 1.55fr; gap: 6px; margin-top: 8px; }
+    .activity-mini { padding: 6px; border: 1px solid #e2e8ef; border-radius: 5px; color: #53677c; background: #fbfcfd; font-size: 7px; }
+    .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
+    .day { display: grid; min-height: 27px; place-items: center; border-radius: 5px; color: #65788c; background: #f5f8fb; font-size: 8px; }
+    .day.mark-green { color: var(--green); background: var(--green-soft); font-weight: 800; }
+    .day.mark-blue { color: var(--blue); background: var(--blue-soft); font-weight: 800; }
+    .day.mark-amber { color: var(--amber); background: var(--amber-soft); font-weight: 800; }
+    .status-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .status-pill { padding: 5px 7px; border-radius: 5px; color: var(--green); background: var(--green-soft); font-size: 7px; font-weight: 800; }
+    .status-pill.offline { color: var(--amber); background: var(--amber-soft); }
+    .status-pill.blue { color: var(--blue); background: var(--blue-soft); }
+    .draft-mini { margin-top: 9px; padding: 9px; border: 1px solid #dce4ed; border-radius: 8px; background: #fff; }
+    .draft-mini-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .draft-mini-title { color: var(--navy); font-size: 9px; font-weight: 800; }
+    .draft-mini-meta { margin-top: 4px; color: var(--muted); font-size: 7px; }
+    .draft-actions { display: flex; gap: 6px; margin-top: 8px; }
+    .mini-action { padding: 5px 7px; border: 1px solid #d8e1eb; border-radius: 5px; color: var(--blue); background: #fff; font-size: 7px; font-weight: 750; }
+    .mini-action.danger { color: var(--red); border-color: #f2c6c2; }
+    .export-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-top: 10px; }
+    .export-card { padding: 10px 8px; border: 1px solid #dce4ed; border-radius: 8px; background: #fff; }
+    .export-icon { display: grid; width: 25px; height: 25px; place-items: center; border-radius: 6px; color: var(--blue); background: var(--blue-soft); font-size: 8px; font-weight: 900; }
+    .export-card:nth-child(2) .export-icon { color: var(--green); background: var(--green-soft); }
+    .export-card:nth-child(3) .export-icon { color: var(--blue); background: #e9f4ff; }
+    .export-name { margin-top: 7px; color: var(--navy); font-size: 9px; font-weight: 800; }
+    .export-sub { margin-top: 3px; color: var(--muted); font-size: 7px; }
+    .mock-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 7px; }
+    .mock-table th, .mock-table td { padding: 5px; border: 1px solid #cfd9e4; text-align: left; }
+    .mock-table th { color: var(--navy); background: #f1f5f9; }
+    .audit-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 7px 0; border-bottom: 1px solid #e8edf2; color: #53677c; font-size: 7px; }
+    .final-screen { display: grid; min-height: 340px; align-content: center; justify-items: center; text-align: center; }
+    .final-check { display: grid; width: 50px; height: 50px; place-items: center; border-radius: 16px; color: var(--green); background: var(--green-soft); font-size: 23px; font-weight: 900; }
+    .final-screen h2 { max-width: 330px; margin: 15px 0 7px; color: var(--navy); font-size: 19px; line-height: 1.2; }
+    .final-screen p { max-width: 330px; margin: 0; color: var(--muted); font-size: 9px; line-height: 1.55; }
+    .narration-label { display: flex; align-items: center; gap: 7px; margin: 24px 0 7px; color: #a9c4db; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    .narration-label::before { content: ""; width: 14px; height: 1px; background: var(--green-bright); }
+    .narration-copy { max-width: 470px; min-height: 44px; margin: 0; color: #fff; font-size: 12px; line-height: 1.6; }
+    .chapter-list { display: flex; gap: 5px; margin-top: 22px; }
+    .chapter-dot { width: 19px; height: 4px; padding: 0; border: 0; border-radius: 9px; background: rgba(255,255,255,.24); cursor: pointer; transition: width .25s ease, background .25s ease; }
+    .chapter-dot.active { width: 32px; background: var(--green-bright); }
+    .controls {
+      display: grid;
+      grid-template-columns: auto auto 1fr auto auto;
+      align-items: center;
+      gap: 10px;
+      margin-top: 13px;
+      padding: 12px 14px;
+      border: 1px solid #dce4ed;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 8px 22px rgba(16,35,58,.06);
+    }
+    .control-button {
+      display: inline-flex;
+      min-height: 40px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0 13px;
+      border: 1px solid #d7e0e9;
+      border-radius: 9px;
+      color: var(--navy);
+      background: #fff;
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 750;
+      transition: transform .18s ease, background .18s ease, border-color .18s ease;
+    }
+    .control-button:hover { transform: translateY(-1px); border-color: #9db2c7; background: #f8fafc; }
+    .control-button.primary { border-color: var(--green); color: #fff; background: var(--green); }
+    .control-button.primary:hover { background: #066344; }
+    .control-button[aria-pressed="true"] { border-color: #a9caee; color: var(--blue); background: var(--blue-soft); }
+    .play-symbol { font-size: 12px; }
+    .progress-area { min-width: 0; padding: 0 8px; }
+    .progress-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; color: var(--muted); font-size: 10px; }
+    .progress-track { height: 5px; overflow: hidden; border-radius: 99px; background: #e8eef4; }
+    .progress-fill { width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--green-bright)); transition: width .35s ease; }
+    .below-note { display: flex; justify-content: space-between; gap: 15px; margin: 11px 3px 0; color: #728297; font-size: 10px; line-height: 1.5; }
+    .below-note strong { color: var(--navy); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 900px) {
+      body { padding: 14px; }
+      .video-frame { min-height: 590px; }
+      .story-tip { margin-top: 16px; }
+      .topic-tags { margin-top: 13px; }
+      .mock-screen { min-height: 370px; }
+    }
+    @media (max-width: 700px) {
+      .page-header { align-items: flex-start; }
+      .header-note { max-width: 130px; line-height: 1.45; }
+      .video-frame { grid-template-columns: 1fr; gap: 16px; min-height: 0; aspect-ratio: auto; padding: 20px; }
+      .story { order: 1; }
+      .mock-wrap { order: 2; }
+      .story-topline { margin-bottom: 13px; }
+      .story-kicker { font-size: 9px; }
+      .story-step { margin-bottom: 8px; }
+      .story-copy { margin-top: 10px; }
+      .narration-label { margin-top: 13px; }
+      .chapter-list { margin-top: 12px; }
+      .app-nav { display: none; }
+      .mock-screen { min-height: 360px; }
+      .controls { grid-template-columns: auto auto 1fr; }
+      .controls .narration-control { grid-column: 1 / 3; }
+      .controls .next-control { grid-column: 3; }
+      .progress-area { grid-column: 1 / -1; grid-row: 2; padding: 2px 1px; }
+      .below-note { flex-direction: column; gap: 5px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <div class="brand">
+        <img class="brand-mark" src="../assets/simpel-dok-logo.png" alt="Logo SIMPEL-DOK dengan monogram BPS">
+        <div><div class="brand-name">SIMPEL-DOK</div><div class="brand-subtitle">Sistem Penyusunan E-Laporan · BPS Kabupaten Merangin</div></div>
+      </div>
+      <div class="header-note">Tutorial penggunaan<br>Web dan Android</div>
+    </header>
+
+    <section class="video-frame" aria-label="Video tutorial SIMPEL-DOK">
+      <div class="story">
+        <div class="story-topline"><span class="story-mark"></span><span class="story-kicker">Panduan pegawai kantor</span></div>
+        <div class="story-step" id="stepNumber">00 / 13 · PEMBUKA</div>
+        <h1 id="sceneTitle">Laporan selesai, lebih mudah bersama SIMPEL-DOK</h1>
+        <p class="story-copy" id="sceneCopy"></p>
+        <div class="story-tip" id="sceneTip"></div>
+        <div class="topic-tags" id="sceneTags"></div>
+        <div class="narration-label">Narasi</div>
+        <p class="narration-copy" id="sceneNarration" aria-live="polite"></p>
+        <div class="chapter-list" id="chapterList" aria-label="Pilih bagian tutorial"></div>
+      </div>
+
+      <div class="mock-wrap">
+        <div class="app-window">
+          <div class="window-bar" aria-hidden="true"><span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span><span class="window-address">app.sim-peldoc.id</span></div>
+          <div class="app-bar">
+            <div class="app-lockup"><img class="app-lockup-mark" src="../assets/simpel-dok-logo.png" alt="">SIMPEL-DOK</div>
+            <div class="app-nav"><span class="active">Ruang kerja</span><span>Kalender</span><span>Profil</span></div>
+            <div class="app-user"><span class="avatar">AP</span><span>Pegawai</span></div>
+          </div>
+          <div class="mock-screen" id="mockScreen" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <nav class="controls" aria-label="Kontrol video">
+      <button class="control-button" id="previousButton" type="button" aria-label="Adegan sebelumnya"><span aria-hidden="true">←</span><span>Sebelumnya</span></button>
+      <button class="control-button primary" id="playButton" type="button" aria-label="Putar tutorial"><span class="play-symbol" id="playSymbol" aria-hidden="true">▶</span><span id="playLabel">Putar</span></button>
+      <div class="progress-area">
+        <div class="progress-top"><span id="sceneCounter">Adegan 1 dari 13</span><span id="timeLabel">00:00</span></div>
+        <div class="progress-track" id="progressTrack" role="progressbar" aria-label="Progres tutorial" aria-valuemin="0" aria-valuemax="13" aria-valuenow="1"><div class="progress-fill" id="progressFill"></div></div>
+      </div>
+      <button class="control-button narration-control" id="narrationButton" type="button" aria-pressed="false" aria-label="Aktifkan narasi suara"><span aria-hidden="true">◖))</span><span id="narrationLabel">Narasi suara: mati</span></button>
+      <button class="control-button next-control" id="nextButton" type="button" aria-label="Adegan berikutnya"><span>Berikutnya</span><span aria-hidden="true">→</span></button>
+    </nav>
+    <div class="below-note"><span><strong>Untuk memutar:</strong> buka file HTML ini di browser, lalu tekan Putar.</span><span>Narasi suara memakai fitur suara browser dan dapat dinyalakan kapan saja.</span></div>
+    <div class="sr-only" id="liveStatus" aria-live="polite"></div>
+  </main>
+
+  <script>
+    const scenes = [
+      {
+        label: 'PEMBUKA', seconds: 6,
+        title: 'Laporan selesai, lebih mudah bersama SIMPEL-DOK',
+        copy: 'Tutorial singkat ini memandu pegawai dari pembuatan akun hingga menyimpan dan mengekspor laporan perjalanan dinas.',
+        tip: '<strong>Dalam video ini:</strong> daftar akun, susun laporan, kelola draft, gunakan kalender, dan minta bantuan admin.',
+        tags: ['Web & Android', 'PDF · XLSX · Word'],
+        narration: 'Selamat datang di SIMPEL-DOK. Di sini pegawai dapat menyusun laporan perjalanan dinas, menyimpan draft, merencanakan kegiatan, dan menghasilkan dokumen.',
+        mock: `<div class="scene-content final-screen"><div class="final-check">✓</div><h2>Satu tempat untuk merencanakan, menyusun, dan mengunduh laporan</h2><p>Gunakan SIMPEL-DOK melalui web atau aplikasi Android dengan akun kantor Anda.</p><div class="status-row"><span class="status-pill blue">WEB</span><span class="status-pill">ANDROID</span><span class="status-pill blue">DRAFT OFFLINE</span></div></div>`
+      },
+      {
+        label: 'DAFTAR AKUN', seconds: 8,
+        title: 'Buat akun pegawai',
+        copy: 'Isi username unik, email pemulihan, nama lengkap, NIP, jabatan, dan kata sandi. Semua kolom wajib diisi.',
+        tip: 'Jika tidak memiliki NIP, ketik <strong>-</strong> pada kolom NIP. Kata sandi minimal 12 karakter.',
+        tags: ['Email wajib diverifikasi', 'Akun menunggu aktivasi admin'],
+        narration: 'Pilih Daftar, lalu lengkapi username, email pemulihan, nama, NIP, jabatan, dan kata sandi. Semua kolom wajib diisi. Gunakan tanda minus jika NIP tidak tersedia.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">PENDAFTARAN PEGAWAI</div><div class="mock-title">Buat akun SIMPEL-DOK</div><p class="mock-subtitle">Semua isian wajib dilengkapi.</p></div><span class="mock-badge blue">LANGKAH 1</span></div><div class="mock-grid"><div class="mock-field"><span class="mock-label">Username unik *</span><div class="mock-input focus">nama.pegawai</div></div><div class="mock-field"><span class="mock-label">Email pemulihan *</span><div class="mock-input">pegawai@kantor.go.id</div></div><div class="mock-field"><span class="mock-label">Nama lengkap *</span><div class="mock-input">Nama pegawai</div></div><div class="mock-field"><span class="mock-label">NIP *</span><div class="mock-input">-</div><div class="mock-help">Isi tanda minus bila tidak memiliki NIP.</div></div><div class="mock-field"><span class="mock-label">Jabatan *</span><div class="mock-input">Jabatan pegawai</div></div><div class="mock-field"><span class="mock-label">Kata sandi *</span><div class="mock-input">••••••••••••</div></div></div><button class="mock-button highlight">Daftar</button><div class="notice">Tanda bintang menunjukkan kolom wajib diisi.</div></div>`
+      },
+      {
+        label: 'VERIFIKASI', seconds: 7,
+        title: 'Verifikasi email dan tunggu aktivasi',
+        copy: 'Setelah mendaftar, buka email pemulihan dan ikuti tautan verifikasi. Admin kantor mengaktifkan akun setelah email terverifikasi.',
+        tip: 'Belum bisa masuk? Pastikan email sudah diverifikasi dan akun sudah diaktifkan admin.',
+        tags: ['Firebase mengirim tautan', 'Kata sandi Anda tetap pribadi'],
+        narration: 'Buka email pemulihan, lalu tekan tautan verifikasi dari Firebase. Sesudah email terverifikasi, admin kantor perlu mengaktifkan akun sebelum Anda dapat masuk.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">AKTIVASI AKUN</div><div class="mock-title">Satu langkah lagi</div><p class="mock-subtitle">Periksa kotak masuk email pemulihan Anda.</p></div><span class="mock-badge amber">MENUNGGU</span></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">01 · Verifikasi email</span><span class="mock-badge">TERKIRIM</span></div><div class="draft-mini-meta">Tautan verifikasi dikirim ke pegawai@kantor.go.id</div></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">02 · Aktivasi admin kantor</span><span class="mock-badge amber">MENUNGGU</span></div><div class="draft-mini-meta">Admin mengaktifkan akun setelah email diverifikasi.</div></div><div class="notice green">Setelah diaktifkan, masuk menggunakan email dan kata sandi.</div><button class="mock-button ghost">Kirim ulang verifikasi</button></div>`
+      },
+      {
+        label: 'MASUK & BERANDA', seconds: 8,
+        title: 'Masuk dan lihat ruang kerja',
+        copy: 'Gunakan email dan kata sandi. Beranda menampilkan ringkasan draft, pilihan jenis dokumen, kalender, dan daftar laporan.',
+        tip: 'Admin juga mempunyai ruang kerja pengguna, selain menu khusus untuk membantu pegawai.',
+        tags: ['Dashboard draft', 'Perjadin · SK · ST'],
+        narration: 'Masuk menggunakan email dan kata sandi. Pada beranda, lihat jumlah draft, status siap cetak, pengingat, dan pintasan ke kalender maupun jenis dokumen.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">TAMPILAN PENGGUNA</div><div class="mock-title">Beranda SIMPEL-DOK</div><p class="mock-subtitle">Pilih dokumen atau lanjutkan draft.</p></div><span class="mock-badge">TERSINKRON</span></div><div class="mock-grid"><div class="draft-mini"><div class="mock-label">TOTAL DRAFT</div><div class="mock-title">4</div></div><div class="draft-mini"><div class="mock-label">SIAP CETAK</div><div class="mock-title" style="color:var(--green)">2</div></div><div class="draft-mini"><div class="mock-label">BELUM SELESAI</div><div class="mock-title" style="color:var(--red)">2</div></div><div class="draft-mini"><div class="mock-label">PROGRES</div><div class="mock-title">50%</div></div></div><div class="mock-label" style="margin-top:12px">JENIS DOKUMEN</div><div class="choice-row"><div class="choice selected"><div class="choice-title">● Perjadin</div><p class="choice-copy">Tersedia untuk disusun</p></div><div class="choice"><div class="choice-title">SK &amp; ST</div><p class="choice-copy">Rencana dokumen</p></div></div><div class="draft-mini"><div class="draft-mini-title">Pengawasan NTP 2026</div><div class="draft-mini-meta">Desa Pematang Kandis · Kecamatan Bangko</div></div></div>`
+      },
+      {
+        label: 'IDENTITAS', seconds: 8,
+        title: 'Pilih identitas yang tercantum',
+        copy: '“Saya sendiri” menjadi pilihan awal dan mengambil nama, NIP, serta jabatan dari profil. Pilih “Pegawai lain” untuk mengisi identitas manual.',
+        tip: 'Identitas pada dokumen dapat berbeda dari akun yang membuat laporan.',
+        tags: ['Identitas sendiri terkunci', 'Bisa membuat laporan untuk pegawai lain'],
+        narration: 'Pilih Saya sendiri untuk menggunakan profil akun. Kolom identitas tidak dapat diedit di form. Pilih Pegawai lain untuk mengetik identitas pegawai yang tercantum.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">LAPORAN PERJALANAN DINAS</div><div class="mock-title">Identitas pegawai</div><p class="mock-subtitle">Siapa yang tercantum dalam laporan ini?</p></div><span class="mock-badge blue">DEFAULT</span></div><div class="choice-row"><div class="choice selected"><div class="choice-title"><span class="radio"></span>Saya sendiri</div><p class="choice-copy">Mengikuti profil akun</p></div><div class="choice"><div class="choice-title"><span class="radio"></span>Pegawai lain</div><p class="choice-copy">Isi secara manual</p></div></div><div class="field-stack"><div class="mock-field"><span class="mock-label">Nama lengkap</span><div class="mock-input muted">Nama dari profil pegawai</div></div><div class="mock-field"><span class="mock-label">NIP</span><div class="mock-input muted">NIP dari profil</div></div><div class="mock-field"><span class="mock-label">Jabatan</span><div class="mock-input muted">Jabatan dari profil</div></div></div><div class="notice green">Ubah data profil untuk memperbarui identitas sendiri.</div></div>`
+      },
+      {
+        label: 'INFORMASI PERJADIN', seconds: 9,
+        title: 'Lengkapi informasi perjalanan',
+        copy: 'Isi nomor surat tugas, tujuan, desa dan kecamatan, tanggal perjalanan, tahun judul, serta tanggal dan tempat pembuatan laporan.',
+        tip: 'Tanggal dipilih lewat kalender. Lama perjalanan dihitung otomatis; tempat pembuatan diisi manual setiap laporan.',
+        tags: ['Perjalanan dapat lebih dari satu hari', 'Judul mengikuti tahun berjalan dan bisa diedit'],
+        narration: 'Isi data perjalanan. Pilih tanggal mulai dan akhir dari kalender. Durasi terhitung otomatis, sementara tahun judul masih dapat diedit dan tempat laporan diisi manual.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">INFORMASI PERJALANAN</div><div class="mock-title">Detail laporan</div><p class="mock-subtitle">Isian wajib ditandai dengan bintang.</p></div><span class="mock-badge blue">06 / 11 / 2026</span></div><div class="mock-grid"><div class="mock-field"><span class="mock-label">Nomor surat tugas *</span><div class="mock-input">B-1150/15020/KP.650/2026</div></div><div class="mock-field"><span class="mock-label">Tujuan perjadin *</span><div class="mock-input">Pengawasan NTP 2026</div></div><div class="mock-field"><span class="mock-label">Desa tujuan *</span><div class="mock-input">Pematang Kandis</div></div><div class="mock-field"><span class="mock-label">Kecamatan tujuan *</span><div class="mock-input focus">Contoh: Bangko</div><div class="mock-help">Contoh saja, bukan nilai awal.</div></div><div class="mock-field"><span class="mock-label">Periode perjalanan *</span><div class="mock-input">06 Nov — 08 Nov 2026</div></div><div class="mock-field"><span class="mock-label">Lama perjalanan</span><div class="mock-input muted">3 hari · dihitung otomatis</div></div></div><div class="notice">Tanggal pembuatan laporan dipilih dari kalender; tempat pembuatan diisi manual.</div></div>`
+      },
+      {
+        label: 'RINCIAN KEGIATAN', seconds: 9,
+        title: 'Tambahkan kegiatan sesuai kebutuhan',
+        copy: 'Jumlah rincian fleksibel. Setiap kegiatan memiliki tanggal dan rentang waktu sendiri, sehingga satu laporan dapat mencakup beberapa hari.',
+        tip: 'Permasalahan dan solusi boleh dikosongkan; dokumen hasil akan menampilkan tanda “-”.',
+        tags: ['Pilih tanggal & waktu', 'Tambahkan rincian kapan saja'],
+        narration: 'Masukkan uraian untuk setiap kegiatan. Atur tanggal, waktu mulai dan selesai sesuai kebutuhan. Tambahkan rincian lain, termasuk untuk hari perjalanan berikutnya.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">RINCIAN KEGIATAN</div><div class="mock-title">Kegiatan dalam laporan</div><p class="mock-subtitle">Tambahkan satu atau beberapa kegiatan.</p></div><span class="mock-badge blue">2 RINCIAN</span></div><div class="activity"><div class="activity-top"><span>01 · Perjalanan dan pendataan</span><span>06 Nov</span></div><div class="activity-fields"><div class="activity-mini">Tanggal<br><strong>06-11-2026</strong></div><div class="activity-mini">Waktu<br><strong>08.00–10.30</strong></div><div class="activity-mini">Uraian<br><strong>Pendataan lapangan</strong></div></div></div><div class="activity"><div class="activity-top"><span>02 · Pengawasan lapangan</span><span>07 Nov</span></div><div class="activity-fields"><div class="activity-mini">Tanggal<br><strong>07-11-2026</strong></div><div class="activity-mini">Waktu<br><strong>09.00–12.00</strong></div><div class="activity-mini">Uraian<br><strong>Pengawasan bersama petugas</strong></div></div><div class="mock-help">Permasalahan / solusi kosong akan menjadi “-” pada dokumen.</div></div><button class="mock-button ghost">＋ Tambah rincian kegiatan</button></div>`
+      },
+      {
+        label: 'SIMPAN & SINKRON', seconds: 8,
+        title: 'Simpan kapan saja, termasuk saat offline',
+        copy: 'Tombol simpan menyimpan pekerjaan di perangkat. Saat koneksi tersedia, draft disinkronkan agar dapat dilanjutkan di web atau Android.',
+        tip: 'Jika versi berubah di perangkat lain atau oleh admin, SIMPEL-DOK meminta pengguna meninjau konflik sebelum ekspor.',
+        tags: ['SQLite pada perangkat', 'Sinkronisasi lintas perangkat'],
+        narration: 'Simpan draft walaupun belum selesai. Saat offline, pekerjaan tersimpan di perangkat. Koneksi berikutnya akan menyinkronkannya ke akun Anda.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">STATUS PENYIMPANAN</div><div class="mock-title">Draft tersimpan di perangkat</div><p class="mock-subtitle">Pekerjaan aman untuk dilanjutkan nanti.</p></div><span class="mock-badge amber">OFFLINE</span></div><div class="status-row"><span class="status-pill offline">● Tersimpan lokal</span><span class="status-pill blue">Menunggu koneksi</span></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">Draft perjalanan dinas</span><span class="mock-badge amber">BELUM TERSINKRON</span></div><div class="draft-mini-meta">Terakhir disimpan pada perangkat ini</div></div><div class="notice green">Saat online: cocokkan versi lalu kirim ke Firestore.</div><div class="draft-mini"><div class="draft-mini-title">Jika ada perubahan lain</div><div class="status-row"><span class="status-pill blue">Pilih versi server</span><span class="status-pill">Pilih versi perangkat</span><span class="status-pill blue">Gabungkan</span></div></div></div>`
+      },
+      {
+        label: 'KALENDER', seconds: 8,
+        title: 'Rencanakan perjalanan di kalender',
+        copy: 'Kalender menampilkan tanggal draft Perjadin dengan identitas Saya sendiri dan catatan rencana Perjadin.',
+        tip: 'Menyimpan rencana Perjadin otomatis membuat draft laporan. Draft dengan identitas pegawai lain serta SK/ST tidak ditampilkan di kalender.',
+        tags: ['Catatan kalender tersimpan offline', 'Rencana Perjadin → draft'],
+        narration: 'Pilih tanggal pada kalender dan simpan catatan. Rencana Perjadin membuat draft secara otomatis. Kalender hanya menampilkan laporan perjalanan dinas milik Anda dengan identitas Saya sendiri.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">KALENDER KERJA</div><div class="mock-title">November 2026</div><p class="mock-subtitle">Tanggal draft Perjadin milik sendiri dan rencana Perjadin.</p></div><span class="mock-badge blue">KALENDER</span></div><div class="calendar-grid"><div class="day">Sen</div><div class="day">Sel</div><div class="day">Rab</div><div class="day">Kam</div><div class="day">Jum</div><div class="day">Sab</div><div class="day">Min</div><div class="day">2</div><div class="day">3</div><div class="day">4</div><div class="day">5</div><div class="day mark-green">6</div><div class="day">7</div><div class="day">8</div><div class="day">9</div><div class="day">10</div><div class="day">11</div><div class="day">12</div><div class="day">13</div><div class="day">14</div><div class="day">15</div><div class="day">16</div><div class="day">17</div><div class="day">18</div><div class="day">19</div><div class="day">20</div><div class="day">21</div><div class="day">22</div></div><div class="status-row"><span class="status-pill">PERJADIN · SAYA SENDIRI</span></div><div class="draft-mini"><div class="mock-label">RENCANA 06 NOVEMBER</div><div class="draft-mini-title">Pendataan lapangan · Perjadin</div><div class="draft-mini-meta">Tersimpan lokal dan masuk ke Ruang kerja</div></div></div>`
+      },
+      {
+        label: 'KELOLA DRAFT', seconds: 9,
+        title: 'Lanjutkan, gandakan, atau sembunyikan draft',
+        copy: 'Kartu draft menunjukkan tujuan dan statusnya. Duplikasi membuat salinan baru tanpa mengubah draft asal.',
+        tip: 'Hapus dari ruang kerja pegawai hanya menyembunyikan draft. Admin tetap dapat melihat dan memunculkannya kembali.',
+        tags: ['Beberapa draft per akun', 'Batas penyelesaian: 3 hari kerja'],
+        narration: 'Buka draft yang ingin dilanjutkan. Gandakan untuk membuat salinan. Tombol hapus menyembunyikan draft dari daftar Anda; admin masih dapat melihat dan memulihkannya.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">RUANG KERJA</div><div class="mock-title">Draft laporan perjalanan dinas</div><p class="mock-subtitle">Tujuan membantu membedakan setiap laporan.</p></div><span class="mock-badge blue">4 DRAFT</span></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">Pengawasan NTP 2026</span><span class="mock-badge">SIAP CETAK</span></div><div class="draft-mini-meta">Desa Pematang Kandis · Kecamatan Bangko</div><div class="draft-actions"><span class="mini-action">Buka draft</span><span class="mini-action highlight">Duplikasi</span><span class="mini-action danger">Hapus</span></div></div><div class="notice amber">Draft belum lengkap disembunyikan dari pegawai setelah 3 hari kerja. Admin tetap dapat melihatnya.</div><div class="status-row"><span class="status-pill blue">Permintaan pemulihan</span><span class="status-pill">Admin dapat munculkan kembali</span></div></div>`
+      },
+      {
+        label: 'EKSPOR DOKUMEN', seconds: 8,
+        title: 'Unduh PDF, XLSX, atau Word',
+        copy: 'Ekspor tersedia setelah informasi wajib terisi dan minimal satu rincian kegiatan ditambahkan.',
+        tip: 'Semua keluaran memakai orientasi landscape. XLSX dan Word dapat diedit setelah diunduh.',
+        tags: ['PDF untuk dibagikan', 'XLSX & Word dapat diedit'],
+        narration: 'Pastikan semua isian wajib lengkap dan ada sedikitnya satu rincian kegiatan. Pilih PDF, XLSX, atau Word. Format dokumen disiapkan dalam orientasi landscape.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">DOKUMEN SIAP</div><div class="mock-title">Simpan dan ekspor</div><p class="mock-subtitle">Pilih format yang dibutuhkan.</p></div><span class="mock-badge">SIAP EKSPOR</span></div><div class="notice green">✓ Isian wajib lengkap &nbsp; ✓ 2 rincian kegiatan</div><div class="export-grid"><div class="export-card"><div class="export-icon">PDF</div><div class="export-name">PDF</div><div class="export-sub">Siap dibagikan</div></div><div class="export-card"><div class="export-icon">XLS</div><div class="export-name">XLSX</div><div class="export-sub">Dapat diedit</div></div><div class="export-card"><div class="export-icon">DOC</div><div class="export-name">Word</div><div class="export-sub">Dapat diedit</div></div></div><table class="mock-table"><thead><tr><th>No</th><th>Tanggal/Jam</th><th>Uraian</th><th>Permasalahan</th><th>Solusi</th></tr></thead><tbody><tr><td>1</td><td>06 Nov 2026<br>08.00–10.30</td><td>Pendataan lapangan</td><td>-</td><td>-</td></tr></tbody></table><div class="status-row"><span class="status-pill blue">LANDSCAPE</span><span class="status-pill">Tanggal dikelompokkan</span></div></div>`
+      },
+      {
+        label: 'BANTUAN ADMIN', seconds: 8,
+        title: 'Admin dapat membantu draft pegawai',
+        copy: 'Admin bisa membuka dan mengubah draft pegawai, mengekspor dokumen yang dibantu, serta memulihkan draft tersembunyi.',
+        tip: 'SIMPEL-DOK mencatat apakah perubahan dilakukan pegawai atau admin pada riwayat perubahan.',
+        tags: ['Aktor perubahan terlihat', 'Admin juga dapat membuat laporannya sendiri'],
+        narration: 'Admin dapat memilih draft pegawai untuk membantu penyusunan. Perubahan dan ekspor tercatat atas nama admin, sedangkan identitas pegawai di laporan tetap terpisah.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">RUANG ADMIN</div><div class="mock-title">Bantuan draft pegawai</div><p class="mock-subtitle">Pilih draft yang perlu dibantu.</p></div><span class="mock-badge blue">ADMIN</span></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">Draft milik: nama.pegawai</span><span class="mock-badge amber">BELUM SELESAI</span></div><div class="draft-mini-meta">Laporan atas nama pegawai yang dipilih</div><div class="draft-actions"><span class="mini-action">Buka &amp; bantu</span><span class="mini-action">Ekspor</span></div></div><div class="mock-label" style="margin-top:13px">RIWAYAT PERUBAHAN</div><div class="audit-row"><span>Data tujuan diperbarui</span><strong>Admin</strong></div><div class="audit-row"><span>Rincian kegiatan ditambahkan</span><strong>Pegawai</strong></div><div class="notice green">Identitas pembuat draft dan pegawai pada dokumen dapat berbeda.</div></div>`
+      },
+      {
+        label: 'PROFIL & KEAMANAN', seconds: 8,
+        title: 'Perbarui profil dan jaga akses akun',
+        copy: 'Profil memuat nama, NIP, dan jabatan yang dipakai saat memilih “Saya sendiri”. Lupa kata sandi? Minta tautan reset melalui email.',
+        tip: 'Keluar dari akun melalui tombol Keluar di halaman pengguna setelah selesai bekerja.',
+        tags: ['Reset mandiri melalui email', 'Admin dapat membantu reset'],
+        narration: 'Perbarui identitas akun dari halaman Profil. Untuk lupa kata sandi, minta tautan reset melalui email. Setelah selesai, gunakan tombol Keluar untuk mengakhiri sesi.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">PROFIL PEGAWAI</div><div class="mock-title">Informasi akun</div><p class="mock-subtitle">Identitas profil mengisi laporan untuk diri sendiri.</p></div><span class="mock-badge blue">AKUN SAYA</span></div><div class="field-stack"><div class="mock-field"><span class="mock-label">Nama lengkap</span><div class="mock-input">Nama pegawai</div></div><div class="mock-field"><span class="mock-label">NIP</span><div class="mock-input">1986••••••••••</div></div><div class="mock-field"><span class="mock-label">Jabatan</span><div class="mock-input">Statistisi Ahli Pertama</div></div></div><div class="draft-actions"><span class="mini-action">Simpan profil</span><span class="mini-action">Reset kata sandi via email</span></div><button class="mock-button ghost">Keluar dari akun</button></div>`
+      },
+      {
+        label: 'PENUTUP', seconds: 6,
+        title: 'Rencanakan, simpan, lalu selesaikan',
+        copy: 'Gunakan ruang kerja untuk laporan, kalender untuk perencanaan, dan ekspor untuk menghasilkan dokumen final.',
+        tip: '<strong>Mulai sekarang:</strong> masuk ke SIMPEL-DOK, pilih Perjadin, lalu simpan draft pertama Anda.',
+        tags: ['Terima kasih', 'SIMPEL-DOK'],
+        narration: 'Itulah cara menggunakan SIMPEL-DOK. Susun laporan setelah perjalanan, simpan pekerjaan, dan unduh dokumen ketika siap. Terima kasih.',
+        mock: `<div class="scene-content final-screen"><div class="final-check">✓</div><h2>Siap menyusun laporan pertama?</h2><p>Masuk ke ruang kerja SIMPEL-DOK, pilih Perjadin, dan mulai dari draft baru.</p><button class="mock-button">Buat laporan</button><div class="status-row"><span class="status-pill">Rencanakan</span><span class="status-pill blue">Simpan</span><span class="status-pill">Ekspor</span></div></div>`
+      }
+    ];
+
+    const ui = {
+      title: document.getElementById('sceneTitle'),
+      copy: document.getElementById('sceneCopy'),
+      tip: document.getElementById('sceneTip'),
+      tags: document.getElementById('sceneTags'),
+      narration: document.getElementById('sceneNarration'),
+      step: document.getElementById('stepNumber'),
+      counter: document.getElementById('sceneCounter'),
+      time: document.getElementById('timeLabel'),
+      progress: document.getElementById('progressFill'),
+      track: document.getElementById('progressTrack'),
+      screen: document.getElementById('mockScreen'),
+      chapters: document.getElementById('chapterList'),
+      live: document.getElementById('liveStatus'),
+      playButton: document.getElementById('playButton'),
+      playSymbol: document.getElementById('playSymbol'),
+      playLabel: document.getElementById('playLabel'),
+      narrationButton: document.getElementById('narrationButton'),
+      narrationLabel: document.getElementById('narrationLabel')
+    };
+    let current = 0;
+    let playing = false;
+    let narratorEnabled = false;
+    let timer = null;
+    let playbackToken = 0;
+
+    function formatTime(totalSeconds) {
+      const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+      const seconds = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
+      return `${minutes}:${seconds}`;
+    }
+
+    function durationBefore(index) {
+      return scenes.slice(0, index).reduce((sum, scene) => sum + scene.seconds, 0);
+    }
+
+    function cancelScenePlayback() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      playbackToken += 1;
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function renderScene() {
+      const scene = scenes[current];
+      ui.title.textContent = scene.title;
+      ui.copy.textContent = scene.copy;
+      ui.tip.innerHTML = scene.tip;
+      ui.tags.innerHTML = scene.tags.map((tag) => `<span class="topic-tag">${tag}</span>`).join('');
+      ui.narration.textContent = scene.narration;
+      ui.step.textContent = `${String(current + 1).padStart(2, '0')} / ${String(scenes.length).padStart(2, '0')} · ${scene.label}`;
+      ui.counter.textContent = `Adegan ${current + 1} dari ${scenes.length}`;
+      ui.time.textContent = formatTime(durationBefore(current));
+      ui.progress.style.width = `${((current + 1) / scenes.length) * 100}%`;
+      ui.track.setAttribute('aria-valuemax', String(scenes.length));
+      ui.track.setAttribute('aria-valuenow', String(current + 1));
+      ui.screen.innerHTML = scene.mock;
+      ui.screen.firstElementChild?.classList.remove('scene-content');
+      void ui.screen.offsetWidth;
+      ui.screen.firstElementChild?.classList.add('scene-content');
+      ui.live.textContent = `Adegan ${current + 1}: ${scene.title}`;
+      ui.chapters.innerHTML = scenes.map((item, index) => `<button type="button" class="chapter-dot ${index === current ? 'active' : ''}" aria-label="Adegan ${index + 1}: ${item.label}" aria-current="${index === current ? 'step' : 'false'}" data-scene="${index}"></button>`).join('');
+      ui.chapters.querySelectorAll('button').forEach((button) => button.addEventListener('click', () => showScene(Number(button.dataset.scene))));
+    }
+
+    function stopAtEnd() {
+      playing = false;
+      cancelScenePlayback();
+      ui.playButton.setAttribute('aria-label', 'Putar tutorial dari awal');
+      ui.playSymbol.textContent = '▶';
+      ui.playLabel.textContent = 'Putar lagi';
+    }
+
+    function advanceScene(token) {
+      if (token !== playbackToken || !playing) return;
+      if (current >= scenes.length - 1) {
+        stopAtEnd();
+        return;
+      }
+      showScene(current + 1, true);
+    }
+
+    function playCurrentScene() {
+      cancelScenePlayback();
+      if (!playing) return;
+      const token = playbackToken;
+      const advance = () => advanceScene(token);
+      if (narratorEnabled && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) {
+        const utterance = new SpeechSynthesisUtterance(scenes[current].narration);
+        utterance.lang = 'id-ID';
+        utterance.rate = .96;
+        utterance.pitch = 1;
+        utterance.onend = advance;
+        window.speechSynthesis.speak(utterance);
+        const speechFallback = Math.max(scenes[current].seconds * 1000, scenes[current].narration.split(/\s+/).length * 430 + 2500);
+        timer = setTimeout(advance, speechFallback);
+      } else {
+        timer = setTimeout(advance, scenes[current].seconds * 1000);
+      }
+    }
+
+    function showScene(index, continuePlaying = playing) {
+      const next = Math.max(0, Math.min(scenes.length - 1, index));
+      cancelScenePlayback();
+      current = next;
+      renderScene();
+      if (continuePlaying) playCurrentScene();
+    }
+
+    function setPlaying(value) {
+      playing = value;
+      if (playing) {
+        if (current === scenes.length - 1) current = 0;
+        renderScene();
+        ui.playButton.setAttribute('aria-label', 'Jeda tutorial');
+        ui.playSymbol.textContent = 'Ⅱ';
+        ui.playLabel.textContent = 'Jeda';
+        playCurrentScene();
+      } else {
+        cancelScenePlayback();
+        ui.playButton.setAttribute('aria-label', 'Lanjutkan tutorial');
+        ui.playSymbol.textContent = '▶';
+        ui.playLabel.textContent = 'Putar';
+      }
+    }
+
+    ui.playButton.addEventListener('click', () => setPlaying(!playing));
+    document.getElementById('previousButton').addEventListener('click', () => showScene(current - 1));
+    document.getElementById('nextButton').addEventListener('click', () => {
+      if (current === scenes.length - 1) stopAtEnd();
+      else showScene(current + 1);
+    });
+    ui.narrationButton.addEventListener('click', () => {
+      narratorEnabled = !narratorEnabled;
+      ui.narrationButton.setAttribute('aria-pressed', String(narratorEnabled));
+      ui.narrationButton.setAttribute('aria-label', narratorEnabled ? 'Matikan narasi suara' : 'Aktifkan narasi suara');
+      ui.narrationLabel.textContent = narratorEnabled ? 'Narasi suara: hidup' : 'Narasi suara: mati';
+      if (playing) playCurrentScene();
+      else if (narratorEnabled && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(scenes[current].narration);
+        utterance.lang = 'id-ID';
+        utterance.rate = .96;
+        window.speechSynthesis.speak(utterance);
+      } else if (!narratorEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.code === 'Space' && !['BUTTON'].includes(document.activeElement?.tagName)) {
+        event.preventDefault();
+        setPlaying(!playing);
+      } else if (event.key === 'ArrowRight') showScene(current + 1);
+      else if (event.key === 'ArrowLeft') showScene(current - 1);
+    });
+
+    renderScene();
+  </script>
+</body>
+</html>

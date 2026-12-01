@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["id.go.bpsmerangin.simpel.downloads.SimpelDownloadsModule"]
+  }
+}

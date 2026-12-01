@@ -1,20 +1,20 @@
-# Panduan Lengkap Proyek SIMPEL
+# Panduan Lengkap Proyek SIMPEL-DOK
 
 **Nama:** Sistem Penyusunan E-Laporan  
-**Pembaruan:** 27 November 2026  
+**Pembaruan:** 30 November 2026<br>
 **Cakupan:** MVP web dan Android, satu jenis laporan aktif
 
 Dokumen ini menjelaskan produk, alur, penyimpanan Firebase langsung dari aplikasi, konfigurasi lokal, deployment Vercel/GitHub, keamanan, dan tahapan scaling. Keterangan “sudah tersedia” menunjukkan ada kode di repository; itu tidak membuktikan bahwa akun Firebase atau hosting produksi sudah dikonfigurasi.
 
 ## 1. Ringkasan proyek
 
-SIMPEL membantu pegawai menyusun laporan perjalanan dinas dari template, menyimpan pekerjaan sebagai draft, melanjutkan pengisian tanpa internet, dan menghasilkan dokumen siap pakai. Tujuannya mengurangi waktu penyusunan manual dan laporan yang terlambat atau terlupakan.
+SIMPEL-DOK membantu pegawai menyusun laporan perjalanan dinas dari template, menyimpan pekerjaan sebagai draft, melanjutkan pengisian tanpa internet, dan menghasilkan dokumen siap pakai. Tujuannya mengurangi waktu penyusunan manual dan laporan yang terlambat atau terlupakan.
 
 | Bagian | Kondisi |
 |---|---|
 | Platform | Web dan Android dari Expo/React Native |
 | Jenis dokumen aktif | Laporan Perjalanan Dinas (Perjadin) |
-| Jenis dokumen rencana | Surat Keputusan (SK) dan Surat Tugas (ST); belum aktif |
+| Jenis dokumen rencana | Hanya rencana Perjadin yang tersedia di kalender; SK/ST belum aktif |
 | Hasil ekspor | PDF landscape, XLSX yang dapat diedit, Word/DOCX landscape yang dapat diedit |
 | Penyimpanan offline | SQLite pada browser/perangkat |
 | Akun | Firebase Authentication Email/Password |
@@ -22,7 +22,7 @@ SIMPEL membantu pegawai menyusun laporan perjalanan dinas dari template, menyimp
 | Pengguna | Pegawai dan admin; admin juga dapat menggunakan ruang kerja pegawai |
 | Hosting web | Vercel dapat menerbitkan hasil ekspor web statis |
 
-Tidak ada server API SIMPEL, Cloud Run, Firebase Admin SDK, service account, atau SMTP pada susunan aplikasi ini. Firebase menyediakan autentikasi, database, dan email verifikasi/reset.
+Tidak ada server API SIMPEL-DOK, Cloud Run, Firebase Admin SDK, service account, atau SMTP pada susunan aplikasi ini. Firebase menyediakan autentikasi, database, dan email verifikasi/reset.
 
 ## 2. Tujuan dan batas cakupan
 
@@ -33,12 +33,14 @@ Tidak ada server API SIMPEL, Cloud Run, Firebase Admin SDK, service account, ata
 - Mendukung laporan untuk pemilik akun sendiri atau pegawai lain.
 - Menyimpan draft saat offline dan menyinkronkannya saat jaringan tersedia.
 - Memungkinkan admin membantu draft pegawai, membedakan perubahan admin, dan memulihkan draft tersembunyi.
+- Menampilkan hanya tanggal dari draft Perjadin milik akun yang sedang masuk dan memakai identitas “Saya sendiri”; rencana Perjadin otomatis membuat draft laporan.
+- Mengunci nama, NIP, dan jabatan ke profil saat pilihan identitas adalah “Saya sendiri”; pilihan “Pegawai lain” tetap dapat diisi manual.
 - Menghasilkan PDF, XLSX, dan DOCX dari data laporan yang sama.
 
 ### Belum tersedia
 
-- SK dan ST masih berupa pilihan jenis dokumen yang belum aktif. Format, isian, validasi, dan ekspornya belum tersedia.
-- Belum ada banyak kantor/instansi (multi-tenant). Admin saat ini bekerja dalam satu ruang data SIMPEL.
+- SK dan ST belum aktif. Format, isian, validasi, dan ekspornya belum tersedia; entri SK/ST lama yang mungkin tersimpan tidak ditampilkan pada kalender.
+- Belum ada banyak kantor/instansi (multi-tenant). Admin saat ini bekerja dalam satu ruang data SIMPEL-DOK.
 - Berkas ekspor dibuat di aplikasi; tidak ada arsip hasil ekspor pusat.
 - Belum ada pipeline deployment atau observability produksi yang disiapkan lengkap.
 - Belum ada kebijakan retensi arsip final. Aturan tiga hari hanya untuk draft yang belum lengkap.
@@ -48,7 +50,7 @@ Tidak ada server API SIMPEL, Cloud Run, Firebase Admin SDK, service account, ata
 | Peran | Kemampuan |
 |---|---|
 | Pegawai | Mendaftar, memverifikasi email, menunggu aktivasi, mengelola profil, membuat/mengubah draft sendiri, menghapus draft dari daftar kerja (disimpan untuk admin), mengekspor laporan lengkap, meminta pemulihan draft tersembunyi, dan meninjau konfliknya. |
-| Admin | Semua kemampuan pegawai untuk akunnya sendiri; melihat draft pegawai; membuat, mengaktifkan, dan menonaktifkan akun; mengirim tautan reset; mengubah, mengekspor, memulihkan, dan menghapus draft; melihat audit; mengelola kalender. |
+| Admin | Semua kemampuan pegawai untuk akunnya sendiri; melihat draft pegawai; membuat, mengaktifkan, dan menonaktifkan akun; mengirim tautan reset; mengubah, mengekspor, memulihkan, dan menghapus draft; melihat audit; mengelola kalender hari libur. Catatan rencana kerja mengikuti akun masing-masing, termasuk akun admin. |
 
 Akun pembuat draft tetap berbeda dari pegawai yang identitasnya tercantum di laporan. Nama, NIP, dan jabatan dokumen dapat diisi manual. Admin dapat membantu draft pegawai; aktor dan perannya tercatat pada versi dan audit.
 
@@ -56,7 +58,7 @@ Akun pembuat draft tetap berbeda dari pegawai yang identitasnya tercantum di lap
 
 ### Akun
 
-1. Pegawai dapat mendaftar sendiri dengan username unik, email pemulihan, nama, kata sandi, dan profil awal.
+1. Pegawai dapat mendaftar sendiri dengan mengisi username unik, email pemulihan, nama lengkap, NIP, jabatan, dan kata sandi. Semua kolom wajib diisi; pegawai yang tidak memiliki NIP harus mengetik `-`.
 2. Admin juga dapat membuat akun pegawai dari aplikasi.
 3. Email harus diverifikasi; akun mandiri menunggu aktivasi admin setelah verifikasi.
 4. Kata sandi minimal 12 karakter. Firebase Authentication menangani kata sandi; Firestore tidak menyimpannya.
@@ -68,10 +70,10 @@ Akun pembuat draft tetap berbeda dari pegawai yang identitasnya tercantum di lap
 
 | Isian | Aturan |
 |---|---|
-| Pegawai yang tercantum | Default mengikuti profil akun; dapat diganti menjadi pegawai lain. Identitas bisa diisi manual. |
-| Nama, NIP, jabatan | Wajib; NIP boleh berupa tanda minus bila tidak tersedia. |
+| Pegawai yang tercantum | Default mengikuti profil akun. “Saya sendiri” memakai identitas profil dan mengunci isian; “Pegawai lain” membuka identitas manual. |
+| Nama, NIP, jabatan | Wajib; NIP boleh berupa tanda minus bila tidak tersedia. Daftar draft juga menampilkan desa dan kecamatan tujuan. |
 | Nomor surat tugas | Wajib. |
-| Tujuan perjalanan, desa, kecamatan | Wajib. Nama desa dan kecamatan dimasukkan ke kalimat pembuka; kecamatan awal mengikuti template dan dapat diedit. |
+| Tujuan perjalanan, jenis wilayah, nama desa/kelurahan, kecamatan | Wajib untuk laporan lengkap. Pengguna memilih **Desa** atau **Kelurahan** sebelum bisa mengisi nama wilayah. Pilihan tersebut menentukan kata yang dicetak pada kalimat pembuka, kartu draft, dan kalender. Nama wilayah serta kecamatan dimasukkan ke kalimat pembuka. Placeholder nama tujuan mengikuti pilihan: **Contoh: Langling** untuk Desa dan **Contoh: Pematang Kandis** untuk Kelurahan. Nilai tetap kosong sampai pengguna mengisinya; teks “Contoh: Bangko” pada kecamatan juga hanya placeholder. Untuk draft lama yang belum memiliki pilihan jenis, SIMPEL-DOK mempertahankan tampilan dan keluaran sebagai Desa. |
 | Periode perjalanan | Tanggal mulai dan selesai wajib, dapat mencakup beberapa hari; lama perjalanan dihitung otomatis. |
 | Tahun judul | Default mengikuti tahun saat draft dibuat dan dapat diedit. |
 | Tanggal dan tempat pembuatan | Tanggal laporan wajib; tempat diisi manual setiap laporan. |
@@ -90,6 +92,17 @@ Kegiatan diurutkan dan dikelompokkan per tanggal saat ekspor. Setiap tanggal han
 6. Konflik dapat diselesaikan dengan memilih versi Firestore, versi perangkat, atau menyimpan hasil gabungan. Konflik terbuka menonaktifkan ekspor.
 7. Admin boleh mengubah draft pegawai. Versi mencatat UID serta peran pelaku.
 8. Pegawai dapat menghapus draft dari daftar kerja setelah sinkronisasi berhasil. Draft ditandai tersembunyi dan dicatat di audit; admin tetap dapat melihat, memunculkan kembali, atau menghapusnya secara permanen.
+9. Tombol **Duplikasi** pada setiap kartu draft membuat draft terpisah dengan isi laporan dan kegiatan yang sama. SIMPEL-DOK memberi ID draft, ID setiap kegiatan, serta waktu pembuatan dan pembaruan yang baru; draft sumber tetap utuh.
+10. Salinan dimiliki akun yang sedang masuk di ruang kerja. Salinan disimpan ke SQLite terlebih dahulu, ditandai untuk sinkronisasi, dan langsung dicoba dikirim ke Firestore saat online. Saat offline, salinan tetap tersedia di perangkat dan dikirim pada sinkronisasi berikutnya.
+11. Duplikasi tidak melewati aturan validasi ekspor: salinan lengkap dapat diekspor; salinan yang belum lengkap tetap perlu dilengkapi terlebih dahulu.
+
+### Kalender kerja pengguna
+
+- Kalender menampilkan setiap tanggal dalam rentang draft Perjadin dengan identitas **Saya sendiri**, serta tanggal yang memiliki rincian kegiatan. Draft yang mencantumkan pegawai lain tidak muncul.
+- Kalender hanya menampilkan Perjadin. Entri SK/ST lama tetap tersimpan tetapi disembunyikan, dan jenis tersebut tidak dapat dipilih untuk rencana baru dari kalender.
+- Catatan disimpan di SQLite ketika offline dan dikirim ke Firestore saat sinkronisasi. Bila catatan yang sama diperbarui dari perangkat berbeda, salinan dengan waktu pembaruan terakhir digunakan; fitur ini belum memakai peninjauan konflik versi draft.
+- Menyimpan rencana Perjadin membuat draft laporan untuk tanggal terpilih. Catatan menjadi tujuan awal laporan. Pengguna memilih Desa atau Kelurahan sebelum mengisi nama tujuan; pilihan jenis dan nama tujuan dapat diisi saat merencanakan atau dilengkapi nanti di draft. Kecamatan dapat diisi saat membuat rencana atau dilengkapi kemudian.
+- Menghapus catatan kalender tidak menghapus draft terkait. Tanggal yang masih masuk rentang draft tetap tercatat di kalender.
 
 ### Aturan tiga hari kerja
 
@@ -129,11 +142,12 @@ Route Expo Router berada di `src/app/`.
 |---|---|
 | `/login` | Masuk dengan email dan kata sandi; kirim ulang verifikasi. |
 | `/register` | Pendaftaran pegawai mandiri. |
-| `/auth-action` | Mengarahkan tindakan verifikasi/reset dari email ke layar SIMPEL. |
+| `/auth-action` | Mengarahkan tindakan verifikasi/reset dari email ke layar SIMPEL-DOK. |
 | `/verify-email` | Menyelesaikan verifikasi email Firebase. |
 | `/forgot-password` | Meminta tautan reset kata sandi. |
 | `/reset-password` | Menetapkan kata sandi baru dari email. |
-| `/` | Beranda, carousel jenis dokumen, dashboard draft, pengingat, dan daftar draft. |
+| `/` | Beranda, carousel jenis dokumen, dashboard draft, pengingat, daftar draft, serta aksi Duplikasi/Hapus. |
+| `/calendar` | Kalender tanggal draft Perjadin milik sendiri dan rencana Perjadin. |
 | `/profile` | Memperbarui nama, NIP, dan jabatan akun. |
 | `/report/new` | Membuat draft Perjadin. |
 | `/report/[id]` | Mengisi, menyimpan, menyinkronkan, dan mengekspor laporan. |
@@ -145,12 +159,22 @@ Route Expo Router berada di `src/app/`.
 
 Menu admin yang disembunyikan pada UI bukan perlindungan utama. Firestore Rules juga memeriksa peran pada setiap akses data.
 
+### Panduan visual yang diterapkan
+
+- Kanvas utama semua layar tetap putih. Kartu kepala halaman memakai biru tua, garis aksen hijau mint, dan teks terang.
+- Judul besar memakai Manrope Variable; teks isi dan isian memakai Inter Variable. Kedua font disimpan lokal dan tersedia di web serta Android.
+- Kepala kartu pada dashboard admin, formulir utama, kalender, dan autentikasi memakai bidang warna atau tint agar hierarki mudah dipindai.
+- Ringkasan komposisi draft memakai hijau terang untuk **Siap cetak** dan merah untuk **Belum selesai**. Kartu draft Perjadin memakai kepala biru lembut.
+- Kartu jenis dokumen pada carousel memakai aksen yang berbeda untuk Perjadin, SK, dan ST; kartu terpilih mendapat latar tint. Perpindahan isi carousel memakai transisi geser dan pudar yang singkat.
+- Pola kepala/konten dan indikator kartu diadaptasi dari contoh publik [21st.dev](https://dev.21st.dev/%40wensity/components/card) ke komponen Expo/React Native. Tampilan menyesuaikan lebar layar web dan Android.
+- Tombol **Duplikasi** dan **Hapus** dikelompokkan berdekatan pada kartu draft supaya aksi untuk satu draft mudah ditemukan.
+
 ## 6. Arsitektur teknis
 
 ```mermaid
 flowchart LR
-  Web[Web SIMPEL] --> Auth[Firebase Authentication]
-  Android[Android SIMPEL] --> Auth
+  Web[Web SIMPEL-DOK] --> Auth[Firebase Authentication]
+  Android[Android SIMPEL-DOK] --> Auth
   Web --> Rules[Firestore Security Rules]
   Android --> Rules
   Rules --> Firestore[(Cloud Firestore)]
@@ -166,6 +190,8 @@ flowchart LR
 
 - Aplikasi Firebase JS SDK berbicara langsung ke layanan Auth dan Firestore.
 - `firestore.rules` memeriksa UID, status verifikasi email, status aktif, pemilik dokumen, dan peran admin.
+- Aturan `/calendarEntries/{entryId}` mengizinkan akun aktif membaca/mengubah entri kalender miliknya sendiri dan menolak penghapusan fisik. Aplikasi menggunakan penanda hapus.
+- Duplikasi draft membuat dokumen baru sebagai pemilik akun yang sedang masuk; fitur ini menggunakan izin `create` draft yang telah tersedia dan tidak memerlukan perubahan Rules khusus.
 - Firebase client config bukan rahasia; kredensial service account tidak dibutuhkan dan tidak boleh ditambahkan ke aplikasi.
 - SQLite adalah tempat draft offline. Firestore adalah salinan bersama lintas perangkat.
 - Ekspor dibuat di klien setelah validasi.
@@ -220,9 +246,10 @@ flowchart LR
 | `openDraftConflicts/{draftId}` | ID konflik terbuka untuk sebuah laporan. |
 | `auditLog/{auditId}` | Pelaku, tindakan, jenis/ID objek, bidang berubah, dan waktu. Hanya admin dapat membaca daftar. |
 | `holidays/{YYYY-MM-DD}` | Hari libur nasional dan penutupan kantor. |
+| `calendarEntries/{entryId}` | Catatan kalender pemilik akun. UI kalender hanya menampilkan Perjadin yang terhubung ke draft identitas “Saya sendiri”; entri SK/ST lama tidak dihapus, tetapi tidak ditampilkan. |
 | `appSettings/{settingId}` | Penanda kalender awal dan pengaturan sistem. |
 
-Project yang sebelumnya memakai API SIMPEL dapat mempertahankan profil Firebase Authentication dan koleksi Firestore yang sudah ada selama UID Auth sama dengan ID dokumen `users/{uid}`. Koleksi `sessions`, `emailIndex`, dan data lama lain dari API tidak dipakai aplikasi baru. Jangan menghapusnya sebelum pemilik project memastikan tidak ada kebutuhan arsip atau rollback.
+Project yang sebelumnya memakai API SIMPEL-DOK dapat mempertahankan profil Firebase Authentication dan koleksi Firestore yang sudah ada selama UID Auth sama dengan ID dokumen `users/{uid}`. Koleksi `sessions`, `emailIndex`, dan data lama lain dari API tidak dipakai aplikasi baru. Jangan menghapusnya sebelum pemilik project memastikan tidak ada kebutuhan arsip atau rollback.
 
 SQLite lokal menggunakan tabel `drafts`, `local_profile`, `local_auth`, `sync_meta`, dan `local_conflicts`. Metadata sync menyimpan pemilik, versi pusat terakhir, status antrean/konflik/tersembunyi, permintaan pemulihan, dan waktu sinkronisasi.
 
@@ -303,7 +330,7 @@ Project memakai npm lockfile. Ikuti `AGENTS.md` saat menambah dependency atau me
 | `EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST` | Opsional, host dan port Auth Emulator, contoh `127.0.0.1:9099`. |
 | `EXPO_PUBLIC_FIRESTORE_EMULATOR_HOST` | Opsional, host dan port Firestore Emulator, contoh `127.0.0.1:8080`. |
 
-Tidak ada lagi `EXPO_PUBLIC_API_URL`, port server SIMPEL, service account, API key khusus server, SMTP, atau bootstrap admin di konfigurasi aplikasi.
+Tidak ada lagi `EXPO_PUBLIC_API_URL`, port server SIMPEL-DOK, service account, API key khusus server, SMTP, atau bootstrap admin di konfigurasi aplikasi.
 
 ## 10. Verifikasi, email, dan deployment web
 
@@ -311,11 +338,11 @@ Tidak ada lagi `EXPO_PUBLIC_API_URL`, port server SIMPEL, service account, API k
 
 1. Buka **Firebase Console → Authentication → Templates**.
 2. Periksa templat verifikasi alamat email dan reset kata sandi.
-3. Atur URL tindakan kustom ke `https://DOMAIN-WEB/auth-action` bila ingin tindakan kembali ke route SIMPEL. Domain tujuan harus sama dengan domain pada `EXPO_PUBLIC_APP_URL` dan sudah diizinkan Firebase.
+3. Atur URL tindakan kustom ke `https://DOMAIN-WEB/auth-action` bila ingin tindakan kembali ke route SIMPEL-DOK. Domain tujuan harus sama dengan domain pada `EXPO_PUBLIC_APP_URL` dan sudah diizinkan Firebase.
 4. Untuk Android build produksi, isi `EXPO_PUBLIC_APP_URL` dengan domain website produksi agar email dibuka melalui halaman web yang sama.
 5. Uji tautan verifikasi dan reset dari email nyata sebelum pilot.
 
-Firebase Authentication mengirim email; SIMPEL tidak memerlukan SMTP. Pengiriman berhasil tetap bergantung pada status Firebase project dan konfigurasi templat/domain.
+Firebase Authentication mengirim email; SIMPEL-DOK tidak memerlukan SMTP. Pengiriman berhasil tetap bergantung pada status Firebase project dan konfigurasi templat/domain.
 
 ### Deploy Firestore Rules
 
@@ -326,13 +353,15 @@ Firebase Authentication mengirim email; SIMPEL tidak memerlukan SMTP. Pengiriman
 
 Aturan pada repository tidak mengubah project Firebase sampai langkah deploy dijalankan. Jangan menguji rules baru langsung pada data produksi.
 
+Versi repository saat ini memuat tambahan Rules untuk `calendarEntries`, yang diperlukan agar kalender pribadi dapat disinkronkan. Jika project Firebase belum menerima aturan sejak fitur kalender ditambahkan, deploy versi terbaru ini. Perubahan tombol Duplikasi sendiri tidak menambah atau mengubah Rules.
+
 ### Deploy website melalui GitHub dan Vercel
 
 Susunannya menjadi **GitHub untuk source, Vercel untuk website, Firebase Authentication untuk akun, dan Firestore untuk data**. Tidak ada API Cloud Run yang perlu dibuat atau alamat API yang perlu dipasang.
 
 1. Pastikan `app.json` memakai `web.output: "single"` dan `vercel.json` memiliki fallback route ke `/` agar URL seperti `/report/ID-DRAFT` dapat dibuka langsung.
 2. Pastikan file `.env` dan data lokal tidak masuk Git. Buat repository GitHub private jika belum ada.
-3. Commit dan push source ke GitHub, lalu pada Vercel pilih **Add New → Project** dan impor repository SIMPEL.
+3. Commit dan push source ke GitHub, lalu pada Vercel pilih **Add New → Project** dan impor repository SIMPEL-DOK.
 4. Gunakan pengaturan:
 
    | Pengaturan | Nilai |

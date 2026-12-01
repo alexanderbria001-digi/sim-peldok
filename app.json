@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "SIMPEL",
+    "name": "SIMPEL-DOK",
     "slug": "SIMPEL",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -12,9 +12,8 @@
     "android": {
       "package": "id.go.bpsmerangin.simpel",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
@@ -34,8 +33,17 @@
         }
       ],
       "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SIMPEL-DOK memerlukan akses foto untuk menyertakan dokumentasi pengawasan pada laporan.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
       "expo-sharing",
-      "expo-font"
+      "expo-font",
+      "./plugins/with-windows-cmake-path-limit"
     ],
     "scheme": "simpel",
     "experiments": {
