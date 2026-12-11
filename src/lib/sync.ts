@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { listCloudCalendarEntries, listCloudConflicts, listCloudDrafts, pushCloudDraft, requestDraftRestore, resolveCloudConflict, saveCloudCalendarEntry, updateUserProfile, type RemoteDraft } from './cloud';
+import { clearCloudConflict, listCloudCalendarEntries, listCloudConflicts, listCloudDrafts, pushCloudDraft, requestDraftRestore, resolveCloudConflict, saveCloudCalendarEntry, updateUserProfile, type RemoteDraft } from './cloud';
 import { getCalendarEntries, getDrafts, getLocalConflicts, getProfile, getSyncMetas, isProfileDirty, removeDraft, removeLocalConflict, saveCalendarEntry, saveDraft, saveLocalConflict, setCalendarEntrySyncState, setProfileSyncState, setSyncMeta, type LocalConflict, type SessionUser, type SyncMeta } from './local/sqlite';
 import type { ReportDraft } from './report';
 
@@ -101,7 +101,7 @@ export async function synchronizeDrafts(database: SQLiteDatabase, user: SessionU
     await saveLocalConflict(database, {
       conflictId: conflict.conflictId, draftId: conflict.draftId, serverVersion: conflict.serverVersion,
       serverData: conflict.serverData, localData: saved?.localData ?? conflict.localVersion,
-      ownerUserId: conflict.ownerUserId, createdAt: conflict.createdAt, localMergePending: saved?.localMergePending,
+      ownerUserId: conflict.ownerUserId, createdAt: conflict.createdAt, localMergePending: saved?.localMergePending, exportEnabled: saved?.exportEnabled,
     });
   }
   return { synced, conflicts: (await getLocalConflicts(database, user.role === 'admin' ? undefined : user.id)).length };
@@ -148,6 +148,19 @@ export async function resolveDraftConflict(database: SQLiteDatabase, conflict: L
   await saveDraft(database, result.draft.data, { markDirty: false, ownerUserId: result.draft.ownerUserId || conflict.ownerUserId });
   await setSyncMeta(database, cleanMeta(result.draft));
   await removeLocalConflict(database, conflict.conflictId);
+}
+
+export async function clearDraftConflictAsAdmin(database: SQLiteDatabase, conflict: LocalConflict, user: SessionUser) {
+  if (user.role !== 'admin') throw new Error('Akses admin diperlukan untuk menandai konflik selesai.');
+  const draft = await clearCloudConflict(conflict, user);
+  await saveDraft(database, draft.data, { markDirty: false, ownerUserId: draft.ownerUserId });
+  await removeLocalConflict(database, conflict.conflictId);
+  const remaining = await getLocalConflicts(database);
+  const meta = cleanMeta(draft);
+  await setSyncMeta(database, {
+    ...meta,
+    syncState: remaining.some((item) => item.draftId === conflict.draftId) ? 'conflict' : meta.syncState,
+  });
 }
 
 export async function restoreRequestedDraft(user: SessionUser, id: string) {

@@ -2,7 +2,7 @@ import * as pdfMake from 'pdfmake/build/pdfmake';
 import * as pdfFonts from 'pdfmake/build/vfs_fonts';
 import type { Content, TDocumentDefinitions, TableCell } from 'pdfmake/interfaces';
 import { documentationLayout, documentationPhotoPages } from './documentation';
-import { createReportWorkbookLayout, outputFilename, type ReportDraft } from './report';
+import { createReportWorkbookLayout, getPdfOrientation, getSignatureBlockWidthPoints, outputFilename, type ReportDraft, type ReportWorkbookLayout } from './report';
 
 type PdfCell = TableCell;
 type PlainCellProperties = {
@@ -52,8 +52,7 @@ function makeSpanRow(text: string, columnSpan: number, style?: string): PdfCell[
   ];
 }
 
-function makePlainRows(report: ReportDraft, start: number, end: number): PdfCell[][] {
-  const layout = createReportWorkbookLayout(report);
+function makePlainRows(layout: ReportWorkbookLayout, start: number, end: number): PdfCell[][] {
   return layout.rows.slice(start, end).map((row, offset) => {
     const rowIndex = start + offset;
     const values = Array.from({ length: 5 }, (_, column) => String(row[column] ?? ''));
@@ -86,8 +85,13 @@ function makePlainRows(report: ReportDraft, start: number, end: number): PdfCell
   });
 }
 
-function makeActivityRows(report: ReportDraft): PdfCell[][] {
-  const layout = createReportWorkbookLayout(report);
+function makePortraitSignatureRows(layout: ReportWorkbookLayout): PdfCell[][] {
+  return layout.rows.slice(layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1).map((row) => [
+    plainCell(row.length === 0 ? ' ' : String(row[4] ?? ''), { alignment: 'center', verticalAlignment: 'middle' }),
+  ]);
+}
+
+function makeActivityRows(layout: ReportWorkbookLayout): PdfCell[][] {
   if (layout.tableHeaderRow < 0) return [];
 
   const header = layout.rows[layout.tableHeaderRow].slice(0, 5).map((value) => ({
@@ -125,9 +129,9 @@ function makeActivityRows(report: ReportDraft): PdfCell[][] {
 
 type PdfPageCapture = { totalPages: number; pagesById: Map<string, number[]> };
 
-function createDocumentationSections(report: ReportDraft): Content[] {
+function createDocumentationSections(photoPages: ReturnType<typeof documentationPhotoPages>): Content[] {
   const { margin, photoWidth, singlePhotoHeight, pairedPhotoHeight, photoGap, title, titleFontSize, titleLineHeight, titleGapLines } = documentationLayout;
-  return documentationPhotoPages(report).map((photos) => ({
+  return photoPages.map((photos) => ({
     pageSize: 'A4',
     pageOrientation: 'portrait',
     pageMargins: margin,
@@ -149,8 +153,7 @@ function createDocumentationSections(report: ReportDraft): Content[] {
   }));
 }
 
-function createReportPdfDefinition(report: ReportDraft, scale: number, pageCapture: PdfPageCapture, includeDocumentation: boolean): TDocumentDefinitions {
-  const layout = createReportWorkbookLayout(report);
+function createReportPdfDefinition(report: ReportDraft, layout: ReportWorkbookLayout, photoPages: ReturnType<typeof documentationPhotoPages>, scale: number, pageCapture: PdfPageCapture, forceSignaturePageBreak: boolean): TDocumentDefinitions {
   const plainColumnWidths = getColumnWidths(layout.columnWidths, scale);
   const activityColumnWidths = getColumnWidths(layout.columnWidths, scale);
   const plainTableLayout = createPlainTableLayout(scale);
@@ -159,22 +162,25 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
     paddingTop: () => 1.5 * scale,
     paddingBottom: () => 1.5 * scale,
   };
-  const tableRows = makeActivityRows(report);
+  const tableRows = makeActivityRows(layout);
   const topRows = layout.tableHeaderRow >= 0
-    ? makePlainRows(report, 0, layout.tableHeaderRow)
-    : makePlainRows(report, 0, layout.rows.length);
+    ? makePlainRows(layout, 0, layout.tableHeaderRow)
+    : makePlainRows(layout, 0, layout.rows.length);
   const bottomStartRow = layout.activityEndRow + 1;
   const hasSignatureBlock = layout.signatureBlockStartRow >= bottomStartRow;
   const bottomRows = makePlainRows(
-    report,
+    layout,
     bottomStartRow,
     hasSignatureBlock ? layout.signatureBlockStartRow : layout.rows.length,
   );
+  const portrait = getPdfOrientation(report) === 'portrait';
   const signatureRows = hasSignatureBlock
-    ? makePlainRows(report, layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)
+    ? portrait
+      ? makePortraitSignatureRows(layout)
+      : makePlainRows(layout, layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)
     : [];
   const afterSignatureRows = hasSignatureBlock
-    ? makePlainRows(report, layout.signatureBlockEndRow + 1, layout.rows.length)
+    ? makePlainRows(layout, layout.signatureBlockEndRow + 1, layout.rows.length)
     : [];
   const content: TDocumentDefinitions['content'] = [
     withTrackingId('report-top', {
@@ -202,9 +208,10 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
       layout: plainTableLayout,
     })] : []),
     ...(signatureRows.length ? [withTrackingId('signature-block', {
+      ...(forceSignaturePageBreak ? { pageBreak: 'before' } : {}),
       unbreakable: true,
-      table: { widths: plainColumnWidths, body: signatureRows },
-      tableAlignment: 'center',
+      table: { widths: portrait ? [getSignatureBlockWidthPoints(report, scale)] : plainColumnWidths, body: signatureRows },
+      tableAlignment: portrait ? 'right' : 'center',
       layout: signatureTableLayout,
     })] : []),
     ...(afterSignatureRows.length ? [withTrackingId('report-after-signature', {
@@ -212,12 +219,12 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
       tableAlignment: 'center',
       layout: plainTableLayout,
     })] : []),
-    ...(includeDocumentation ? createDocumentationSections(report) : []),
+    ...createDocumentationSections(photoPages),
   ];
 
   return {
     pageSize: 'A4',
-    pageOrientation: 'landscape',
+    pageOrientation: getPdfOrientation(report),
     pageMargins: [...PAGE_MARGINS],
     content,
     defaultStyle: { font: 'Roboto', fontSize: 11 * scale, lineHeight: 1.15 },
@@ -234,26 +241,24 @@ function createReportPdfDefinition(report: ReportDraft, scale: number, pageCaptu
   };
 }
 
-async function renderReportPdf(report: ReportDraft, scale: number, includeDocumentation = true) {
+async function renderReportPdf(report: ReportDraft, layout: ReportWorkbookLayout, photoPages: ReturnType<typeof documentationPhotoPages>, scale: number, forceSignaturePageBreak = false) {
   const pageCapture: PdfPageCapture = { totalPages: 0, pagesById: new Map() };
-  const document = createReportPdfDefinition(report, scale, pageCapture, includeDocumentation);
+  const document = createReportPdfDefinition(report, layout, photoPages, scale, pageCapture, forceSignaturePageBreak);
   const blob = await getPdfMakeApi().createPdf(document).getBlob();
   return { blob, pageCapture };
 }
 
-function signatureIsTheOnlySecondPage(pageCapture: PdfPageCapture): boolean {
+function signatureSharesActivityPage(pageCapture: PdfPageCapture): boolean {
+  const activityPages = pageCapture.pagesById.get('activity-table') ?? [];
   const signaturePages = pageCapture.pagesById.get('signature-block') ?? [];
-  const precedingPageNumbers = ['report-top', 'activity-table', 'report-before-signature']
-    .flatMap((id) => pageCapture.pagesById.get(id) ?? []);
-  return pageCapture.totalPages === 2
-    && signaturePages[0] === 2
-    && precedingPageNumbers.length > 0
-    && precedingPageNumbers.every((page) => page === 1);
+  if (signaturePages.length === 0) return true;
+  const activityPage = new Set(activityPages);
+  return activityPage.size === 1 && signaturePages.every((page) => activityPage.has(page));
 }
 
-function signatureFitsOnOnePage(pageCapture: PdfPageCapture): boolean {
-  const signaturePages = pageCapture.pagesById.get('signature-block') ?? [];
-  return pageCapture.totalPages === 1 && signaturePages.length > 0 && signaturePages.every((page) => page === 1);
+function activityTableSpansPages(pageCapture: PdfPageCapture): boolean {
+  const pages = pageCapture.pagesById.get('activity-table') ?? [];
+  return new Set(pages).size > 1;
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -272,19 +277,38 @@ export async function downloadPdfInBrowser(report: ReportDraft): Promise<void> {
   const virtualFileSystem = (pdfFonts as unknown as { default?: typeof pdfFonts }).default ?? pdfFonts;
   pdfMakeApi.addVirtualFileSystem(virtualFileSystem);
 
+  const layout = createReportWorkbookLayout(report);
+  const photoPages = documentationPhotoPages(report);
   let scale = 1;
-  let reportOnlyPdf = await renderReportPdf(report, scale, false);
-  if (signatureIsTheOnlySecondPage(reportOnlyPdf.pageCapture)) {
-    for (let candidateScale = 0.95; candidateScale >= 0.7; candidateScale = Number((candidateScale - 0.05).toFixed(2))) {
-      const candidate = await renderReportPdf(report, candidateScale, false);
-      if (signatureFitsOnOnePage(candidate.pageCapture)) {
-        scale = candidateScale;
-        reportOnlyPdf = candidate;
-        break;
+  let renderedPdf = await renderReportPdf(report, layout, photoPages, scale);
+  const forceSignaturePageBreak = activityTableSpansPages(renderedPdf.pageCapture);
+  if (forceSignaturePageBreak) {
+    renderedPdf = await renderReportPdf(report, layout, photoPages, scale, true);
+  } else if (getPdfOrientation(report) === 'landscape' && !signatureSharesActivityPage(renderedPdf.pageCapture)) {
+    const candidates = [0.95, 0.9, 0.85, 0.8, 0.75, 0.7];
+    let low = 0;
+    let high = candidates.length - 1;
+    let best: Awaited<ReturnType<typeof renderReportPdf>> | null = null;
+    let bestScale = scale;
+
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const candidateScale = candidates[middle];
+      const candidate = await renderReportPdf(report, layout, photoPages, candidateScale);
+      if (!activityTableSpansPages(candidate.pageCapture) && signatureSharesActivityPage(candidate.pageCapture)) {
+        best = candidate;
+        bestScale = candidateScale;
+        high = middle - 1;
+      } else {
+        low = middle + 1;
       }
     }
+
+    if (best) {
+      renderedPdf = best;
+      scale = bestScale;
+    }
   }
-  const renderedPdf = documentationPhotoPages(report).length > 0 ? await renderReportPdf(report, scale) : reportOnlyPdf;
 
   downloadBlob(renderedPdf.blob, outputFilename(report, 'pdf'));
 }

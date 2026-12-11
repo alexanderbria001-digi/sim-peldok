@@ -1,10 +1,10 @@
-import { Image, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { AppText } from './app-text';
 
 type BrandLockupProps = {
   size?: number;
   tone?: 'light' | 'dark';
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
 };
 
 export function BrandMark({ size = 32 }: { size?: number }) {

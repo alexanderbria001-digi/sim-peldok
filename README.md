@@ -1,6 +1,6 @@
 # SIMPEL-DOK
 
-SIMPEL-DOK (Sistem Penyusunan E-Laporan) membantu pegawai menyusun laporan perjalanan dinas dari web atau Android. Draft disimpan pada perangkat saat offline dan disinkronkan ke Firebase saat koneksi tersedia. Hasil laporan dapat diunduh sebagai PDF, XLSX, atau Word.
+SIMPEL-DOK (Sistem Penyusunan E-Laporan) membantu pegawai menyusun laporan perjalanan dinas dari web atau Android. Draft tersimpan di perangkat. Pegawai dapat menyinkronkannya melalui tombol **Sinkron** atau saat membuka ulang aplikasi atau web. Hasil laporan dapat diunduh sebagai PDF, XLSX, atau Word.
 
 Panduan ruang lingkup, alur kerja, keamanan, deployment GitHub/Vercel, keterbatasan sistem langsung ke Firebase, dan rencana scaling ada di [Panduan Lengkap Proyek SIMPEL-DOK](docs/panduan-proyek-lengkap.md). Rincian struktur data dan aturan akses ada di [Arsitektur Penyimpanan](docs/arsitektur-penyimpanan.md).
 
@@ -14,9 +14,9 @@ Web dan Android terhubung langsung ke **Firebase Authentication** untuk akun dan
 
 Firebase mengirim email verifikasi dan tautan reset kata sandi memakai templat email Authentication. Alamat email dipakai untuk masuk. Username tetap unik dan dipakai sebagai nama akun di SIMPEL-DOK.
 
-Menu **Kalender** hanya menampilkan tanggal Perjadin dari draft milik akun yang sedang masuk dengan identitas **Saya sendiri**. Catatan rencana Perjadin juga membuat draft laporan di Ruang kerja. Draft pegawai lain serta entri SK/ST tidak ditampilkan di kalender; data SK/ST lama tetap tersimpan. Catatan kalender disimpan lokal saat offline dan disinkronkan ke Firestore saat online.
+Menu **Kalender** hanya menampilkan tanggal Perjadin dari draft milik akun yang sedang masuk dengan identitas **Saya sendiri**. Catatan rencana Perjadin juga membuat draft laporan di Ruang kerja. Draft pegawai lain serta entri SK/ST tidak ditampilkan di kalender; data SK/ST lama tetap tersimpan. Catatan dan draft terkait langsung tersedia di perangkat dan dikirim ke Firestore pada sinkronisasi berikutnya.
 
-Di Ruang kerja, setiap draft Perjadin dapat diduplikasi. Salinan memiliki ID baru dan kegiatan dengan ID baru, sedangkan isi laporan disalin dan draft asal tetap utuh. Salinan disimpan di perangkat lebih dahulu dan disinkronkan saat ada koneksi. Tombol **Duplikasi** dan **Hapus** ditampilkan berdekatan pada kartu draft.
+Di Ruang kerja, setiap draft Perjadin dapat diduplikasi. Salinan memiliki ID baru dan kegiatan dengan ID baru, sedangkan isi laporan disalin dan draft asal tetap utuh. Salinan masuk ke antrean sinkronisasi perangkat. Tombol **Duplikasi** dan **Hapus** ditampilkan berdekatan pada kartu draft.
 
 ## Menjalankan aplikasi di komputer
 
@@ -58,7 +58,9 @@ Email dikirim oleh Firebase Authentication; SIMPEL-DOK tidak menggunakan akun SM
 
 ## Sinkronisasi dan batas waktu draft
 
-SIMPEL-DOK menyimpan perubahan terlebih dahulu pada SQLite. Saat online, sinkronisasi membandingkan nomor versi di Firestore; bila perangkat lain atau admin sudah mengubah versi yang sama, kedua versi disimpan untuk ditinjau. Login Firebase yang sama dapat dipakai di web dan Android.
+SIMPEL-DOK menyimpan perubahan di SQLite. Saat memulai sesi akun, termasuk setelah membuka ulang aplikasi atau memuat ulang web, SIMPEL-DOK mencoba menyinkronkan draft dan kalender satu kali. Saat kembali ke beranda dari halaman lain, daftar draft langsung membaca data perangkat. Untuk mengirim perubahan sekarang atau mengambil pembaruan dari perangkat lain, tekan **Sinkron** di sebelah kiri **Profil** pada beranda, atau gunakan tombol sinkronisasi pada Kalender. Jika perangkat sedang offline, perubahan menunggu percobaan berikutnya.
+
+Saat terhubung, sinkronisasi membandingkan nomor versi di Firestore. Bila perangkat lain atau admin sudah mengubah versi yang sama, kedua versi disimpan untuk ditinjau. Login Firebase yang sama dapat dipakai di web dan Android.
 
 Draft belum lengkap disembunyikan dari daftar pegawai setelah tiga hari kerja dari akhir perjalanan, dengan mengecualikan akhir pekan, libur nasional, dan penutupan kantor yang tercatat. Karena tidak ada server atau pekerjaan terjadwal, pemeriksaan batas waktu berjalan saat aplikasi dibuka dan tersambung ke Firestore. Admin tetap dapat melihat draft tersembunyi, memunculkannya kembali, atau menghapusnya.
 

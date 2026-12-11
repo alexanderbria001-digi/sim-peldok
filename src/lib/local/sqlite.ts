@@ -39,7 +39,8 @@ export async function initializeDatabase(database: SQLiteDatabase) {
       local_data TEXT NOT NULL,
       owner_user_id TEXT,
       created_at TEXT NOT NULL,
-      local_merge_pending INTEGER NOT NULL DEFAULT 0
+      local_merge_pending INTEGER NOT NULL DEFAULT 0,
+      export_enabled INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS calendar_entries (
       id TEXT PRIMARY KEY NOT NULL,
@@ -55,6 +56,7 @@ export async function initializeDatabase(database: SQLiteDatabase) {
   if (!profileColumns.some((column) => column.name === 'sync_state')) await database.execAsync("ALTER TABLE local_profile ADD COLUMN sync_state TEXT NOT NULL DEFAULT 'clean'");
   const conflictColumns = await database.getAllAsync<{ name: string }>('PRAGMA table_info(local_conflicts)');
   if (!conflictColumns.some((column) => column.name === 'local_merge_pending')) await database.execAsync('ALTER TABLE local_conflicts ADD COLUMN local_merge_pending INTEGER NOT NULL DEFAULT 0');
+  if (!conflictColumns.some((column) => column.name === 'export_enabled')) await database.execAsync('ALTER TABLE local_conflicts ADD COLUMN export_enabled INTEGER NOT NULL DEFAULT 0');
 }
 
 export async function getDrafts(database: SQLiteDatabase, ownerUserId?: string): Promise<ReportDraft[]> {
@@ -85,7 +87,7 @@ export async function saveDraft(database: SQLiteDatabase, draft: ReportDraft, op
   );
   if (options.markDirty !== false) {
     await database.runAsync(`INSERT INTO sync_meta (draft_id, sync_state) VALUES (?, 'dirty')
-      ON CONFLICT(draft_id) DO UPDATE SET sync_state='dirty'`, updated.id);
+      ON CONFLICT(draft_id) DO UPDATE SET sync_state=CASE WHEN sync_meta.sync_state='conflict' THEN 'conflict' ELSE 'dirty' END`, updated.id);
   }
   return updated;
 }
@@ -214,21 +216,22 @@ export type LocalConflict = {
   ownerUserId: string | null;
   createdAt: string;
   localMergePending?: boolean;
+  exportEnabled?: boolean;
 };
 
 export async function saveLocalConflict(database: SQLiteDatabase, conflict: LocalConflict) {
-  await database.runAsync(`INSERT INTO local_conflicts (conflict_id,draft_id,server_version,server_data,local_data,owner_user_id,created_at,local_merge_pending)
-    VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(conflict_id) DO UPDATE SET server_version=excluded.server_version,server_data=excluded.server_data,
-    local_data=excluded.local_data,owner_user_id=excluded.owner_user_id,created_at=excluded.created_at,local_merge_pending=excluded.local_merge_pending`,
-  conflict.conflictId, conflict.draftId, conflict.serverVersion, JSON.stringify(conflict.serverData), JSON.stringify(conflict.localData), conflict.ownerUserId, conflict.createdAt, conflict.localMergePending ? 1 : 0);
+  await database.runAsync(`INSERT INTO local_conflicts (conflict_id,draft_id,server_version,server_data,local_data,owner_user_id,created_at,local_merge_pending,export_enabled)
+    VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(conflict_id) DO UPDATE SET server_version=excluded.server_version,server_data=excluded.server_data,
+    local_data=excluded.local_data,owner_user_id=excluded.owner_user_id,created_at=excluded.created_at,local_merge_pending=excluded.local_merge_pending,export_enabled=excluded.export_enabled`,
+  conflict.conflictId, conflict.draftId, conflict.serverVersion, JSON.stringify(conflict.serverData), JSON.stringify(conflict.localData), conflict.ownerUserId, conflict.createdAt, conflict.localMergePending ? 1 : 0, conflict.exportEnabled ? 1 : 0);
   await setSyncMeta(database, { draftId: conflict.draftId, ownerUserId: conflict.ownerUserId, remoteVersion: conflict.serverVersion, syncState: 'conflict', hidden: false, restoreRequested: false, lastSyncedAt: null });
 }
 
 export async function getLocalConflicts(database: SQLiteDatabase, ownerUserId?: string): Promise<LocalConflict[]> {
   const rows = ownerUserId
-    ? await database.getAllAsync<{ conflict_id: string; draft_id: string; server_version: number; server_data: string; local_data: string; owner_user_id: string | null; created_at: string; local_merge_pending: number }>('SELECT * FROM local_conflicts WHERE owner_user_id=? ORDER BY created_at DESC', ownerUserId)
-    : await database.getAllAsync<{ conflict_id: string; draft_id: string; server_version: number; server_data: string; local_data: string; owner_user_id: string | null; created_at: string; local_merge_pending: number }>('SELECT * FROM local_conflicts ORDER BY created_at DESC');
-  return rows.map((row) => ({ conflictId: row.conflict_id, draftId: row.draft_id, serverVersion: row.server_version, serverData: JSON.parse(row.server_data), localData: JSON.parse(row.local_data), ownerUserId: row.owner_user_id, createdAt: row.created_at, localMergePending: Boolean(row.local_merge_pending) }));
+    ? await database.getAllAsync<{ conflict_id: string; draft_id: string; server_version: number; server_data: string; local_data: string; owner_user_id: string | null; created_at: string; local_merge_pending: number; export_enabled: number }>('SELECT * FROM local_conflicts WHERE owner_user_id=? ORDER BY created_at DESC', ownerUserId)
+    : await database.getAllAsync<{ conflict_id: string; draft_id: string; server_version: number; server_data: string; local_data: string; owner_user_id: string | null; created_at: string; local_merge_pending: number; export_enabled: number }>('SELECT * FROM local_conflicts ORDER BY created_at DESC');
+  return rows.map((row) => ({ conflictId: row.conflict_id, draftId: row.draft_id, serverVersion: row.server_version, serverData: JSON.parse(row.server_data), localData: JSON.parse(row.local_data), ownerUserId: row.owner_user_id, createdAt: row.created_at, localMergePending: Boolean(row.local_merge_pending), exportEnabled: Boolean(row.export_enabled) }));
 }
 
 export async function removeLocalConflict(database: SQLiteDatabase, conflictId: string) {

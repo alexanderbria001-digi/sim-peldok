@@ -13,8 +13,8 @@ flowchart LR
   Rules --> DB[(Cloud Firestore)]
   Web --> LocalWeb[(SQLite lokal)]
   Android --> LocalAndroid[(SQLite lokal)]
-  LocalWeb -. sinkron saat online .-> Rules
-  LocalAndroid -. sinkron saat online .-> Rules
+  LocalWeb -. saat sinkronisasi .-> Rules
+  LocalAndroid -. saat sinkronisasi .-> Rules
 ```
 
 SIMPEL-DOK tidak menjalankan API HTTP buatan sendiri, server Cloud Run, Firebase Admin SDK, server service account, atau pengiriman email melalui SMTP. Email verifikasi dan reset kata sandi dikirim oleh templat Firebase Authentication.
@@ -81,7 +81,7 @@ Perubahan pada `firestore.rules` tidak berdampak pada project Firebase sampai de
 ## Sinkronisasi, offline, dan konflik
 
 1. Saat pegawai menyimpan draft, SQLite menjadi salinan kerja lokal dan menandai draft perlu disinkronkan.
-2. Ketika aplikasi dibuka saat online, SIMPEL-DOK mengambil data Firestore dari server, bukan hanya cache lokal.
+2. SIMPEL-DOK mencoba menyinkronkan draft dan kalender sekali saat sesi akun dimulai. Percobaan berikutnya berjalan saat aplikasi atau web dibuka ulang atau pengguna menekan tombol sinkronisasi pada beranda atau Kalender. Selama berpindah halaman, ruang kerja menampilkan draft dari SQLite. Saat sinkronisasi, aplikasi mengambil data terbaru dari server Firestore.
 3. Draft baru dibuat sebagai versi 1. Perubahan berikutnya memakai transaksi Firestore dan mencocokkan `baseVersion` lokal dengan versi pusat.
 4. Jika cocok, aplikasi menulis laporan terbaru, dokumen versi, dan catatan audit dalam transaksi yang sama.
 5. Jika versi pusat sudah berubah, aplikasi menyimpan salinan konflik. Pengguna atau admin dapat memilih versi Firestore, versi perangkat, atau hasil gabungan.

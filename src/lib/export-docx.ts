@@ -81,14 +81,10 @@ export async function exportDocx(report: ReportDraft) {
   if (documentation) sections.push(documentation);
 
   const document = new Document({ sections });
-  const base64 = await Packer.toBase64String(document);
   const filename = outputFilename(report, 'docx');
 
   if (Platform.OS === 'web') {
-    const binary = window.atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    const blob = new Blob([bytes], { type: wordMimeType });
+    const blob = await Packer.toBlob(document);
     const uri = window.URL.createObjectURL(blob);
     const link = window.document.createElement('a');
     link.href = uri;
@@ -98,6 +94,7 @@ export async function exportDocx(report: ReportDraft) {
     return;
   }
 
+  const base64 = await Packer.toBase64String(document);
   if (Platform.OS === 'android') {
     await saveAndroidExport(filename, wordMimeType, base64);
     return;

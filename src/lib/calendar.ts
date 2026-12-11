@@ -58,19 +58,9 @@ export function reportCoversDate(startText: string, endText: string, key: string
     && targetTime <= Date.UTC(end.getFullYear(), end.getMonth(), end.getDate());
 }
 
-export function reportActivityHasDate(activities: { date: string }[], key: string): boolean {
-  const target = calendarDateFromKey(key);
-  if (!target) return false;
-  const targetKey = calendarDateKey(target);
-  return activities.some((activity) => {
-    const parsed = parseDate(activity.date);
-    return parsed ? calendarDateKey(parsed) === targetKey : false;
-  });
-}
-
 export function hasSelfPerjadinOnDate(drafts: ReportDraft[], entries: CalendarEntry[], key: string): boolean {
   const selfDrafts = drafts.filter((draft) => draft.identityMode === 'self');
-  if (selfDrafts.some((draft) => reportCoversDate(draft.tripStart, draft.tripEnd, key) || reportActivityHasDate(draft.activities, key))) return true;
+  if (selfDrafts.some((draft) => reportCoversDate(draft.tripStart, draft.tripEnd, key))) return true;
   const selfDraftIds = new Set(selfDrafts.map((draft) => draft.id));
   return entries.some((entry) => !entry.deleted
     && entry.documentType === 'perjadin'

@@ -85,22 +85,22 @@ Kegiatan diurutkan dan dikelompokkan per tanggal saat ekspor. Setiap tanggal han
 ### Draft, sinkronisasi, dan konflik
 
 1. Draft dibuat dan disimpan lebih dahulu di SQLite lokal.
-2. Tombol simpan bekerja saat offline maupun online.
-3. Ketika online, aplikasi mengambil data Firestore dan membandingkan versi dasar (`baseVersion`) lokal dengan versi bersama.
+2. Tombol Simpan mencatat perubahan di perangkat dan memasukkannya ke antrean, baik saat offline maupun online.
+3. Aplikasi mencoba sinkronisasi sekali saat sesi akun dimulai, termasuk saat aplikasi dibuka ulang atau web dimuat ulang. Selama sesi berjalan, pengguna dapat menekan **Sinkron** di sebelah kiri **Profil** pada beranda atau menggunakan tombol sinkronisasi pada Kalender. Kembali ke beranda menampilkan data lokal terbaru. Saat berhasil terhubung, aplikasi mengambil data Firestore dan membandingkan versi dasar (`baseVersion`) lokal dengan versi bersama.
 4. Jika versi cocok, transaksi Firestore membuat versi berikutnya dan catatan audit.
 5. Jika versi berubah di perangkat lain atau oleh admin, kedua isi disimpan sebagai konflik; aplikasi tidak menimpa versi terbaru secara diam-diam.
 6. Konflik dapat diselesaikan dengan memilih versi Firestore, versi perangkat, atau menyimpan hasil gabungan. Konflik terbuka menonaktifkan ekspor.
 7. Admin boleh mengubah draft pegawai. Versi mencatat UID serta peran pelaku.
 8. Pegawai dapat menghapus draft dari daftar kerja setelah sinkronisasi berhasil. Draft ditandai tersembunyi dan dicatat di audit; admin tetap dapat melihat, memunculkan kembali, atau menghapusnya secara permanen.
 9. Tombol **Duplikasi** pada setiap kartu draft membuat draft terpisah dengan isi laporan dan kegiatan yang sama. SIMPEL-DOK memberi ID draft, ID setiap kegiatan, serta waktu pembuatan dan pembaruan yang baru; draft sumber tetap utuh.
-10. Salinan dimiliki akun yang sedang masuk di ruang kerja. Salinan disimpan ke SQLite terlebih dahulu, ditandai untuk sinkronisasi, dan langsung dicoba dikirim ke Firestore saat online. Saat offline, salinan tetap tersedia di perangkat dan dikirim pada sinkronisasi berikutnya.
+10. Salinan dimiliki akun yang sedang masuk di ruang kerja. SQLite menyimpan salinan dan menandainya untuk dikirim ke Firestore pada sinkronisasi berikutnya.
 11. Duplikasi tidak melewati aturan validasi ekspor: salinan lengkap dapat diekspor; salinan yang belum lengkap tetap perlu dilengkapi terlebih dahulu.
 
 ### Kalender kerja pengguna
 
 - Kalender menampilkan setiap tanggal dalam rentang draft Perjadin dengan identitas **Saya sendiri**, serta tanggal yang memiliki rincian kegiatan. Draft yang mencantumkan pegawai lain tidak muncul.
 - Kalender hanya menampilkan Perjadin. Entri SK/ST lama tetap tersimpan tetapi disembunyikan, dan jenis tersebut tidak dapat dipilih untuk rencana baru dari kalender.
-- Catatan disimpan di SQLite ketika offline dan dikirim ke Firestore saat sinkronisasi. Bila catatan yang sama diperbarui dari perangkat berbeda, salinan dengan waktu pembaruan terakhir digunakan; fitur ini belum memakai peninjauan konflik versi draft.
+- Catatan disimpan di SQLite dan dikirim ke Firestore pada sinkronisasi berikutnya. Bila catatan yang sama diperbarui dari perangkat berbeda, salinan dengan waktu pembaruan terakhir digunakan; fitur ini belum memakai peninjauan konflik versi draft.
 - Menyimpan rencana Perjadin membuat draft laporan untuk tanggal terpilih. Catatan menjadi tujuan awal laporan. Pengguna memilih Desa atau Kelurahan sebelum mengisi nama tujuan; pilihan jenis dan nama tujuan dapat diisi saat merencanakan atau dilengkapi nanti di draft. Kecamatan dapat diisi saat membuat rencana atau dilengkapi kemudian.
 - Menghapus catatan kalender tidak menghapus draft terkait. Tanggal yang masih masuk rentang draft tetap tercatat di kalender.
 
@@ -180,8 +180,8 @@ flowchart LR
   Rules --> Firestore[(Cloud Firestore)]
   Web --> SQLiteW[(SQLite lokal)]
   Android --> SQLiteA[(SQLite lokal)]
-  SQLiteW -. saat online .-> Rules
-  SQLiteA -. saat online .-> Rules
+  SQLiteW -. saat sinkronisasi .-> Rules
+  SQLiteA -. saat sinkronisasi .-> Rules
   Web --> Export[PDF / XLSX / DOCX lokal]
   Android --> Export
 ```

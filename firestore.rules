@@ -87,6 +87,7 @@ service cloud.firestore {
           'password.reset_started_by_admin', 'draft.created', 'draft.edited_by_admin',
           'draft.conflict_detected', 'draft.conflict_requeued', 'draft.conflict_kept_server',
           'draft.conflict_kept_client', 'draft.conflict_merged', 'draft.restored_by_admin',
+          'draft.conflict_cleared_by_admin',
           'draft.permanently_deleted_by_admin', 'draft.hidden_after_deadline',
           'draft.hidden_by_owner',
           'holiday.calendar_updated', 'holiday.calendar_seeded', 'holiday.removed'
@@ -277,8 +278,13 @@ service cloud.firestore {
       allow update: if activeUser()
         && canAccessDraft(conflictDraft())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'resolved_at', 'resolved_by_user_id', 'server_version', 'client_data', 'base_version'
+          'status', 'resolved_at', 'resolved_by_user_id', 'resolved_audit_id', 'server_version', 'client_data', 'base_version'
         ])
+        && (request.resource.data.status != 'cleared_by_admin'
+          || (adminUser()
+            && request.resource.data.resolved_by_user_id == request.auth.uid
+            && auditMatches(request.resource.data.resolved_audit_id, 'draft', resource.data.draft_id)
+            && auditHasAction(request.resource.data.resolved_audit_id, 'draft.conflict_cleared_by_admin')))
         && (request.resource.data.status == 'open' || request.resource.data.resolved_by_user_id == request.auth.uid);
       allow delete: if adminUser();
     }

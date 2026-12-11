@@ -4,9 +4,16 @@ export type Activity = {
   startTime: string;
   endTime: string;
   description: string;
+  descriptionTemplate?: ActivityDescriptionTemplate;
+  descriptionOption?: ActivityDescriptionOption;
+  descriptionEditable?: boolean;
   problem: string;
   solution: string;
 };
+
+export type ActivityDescriptionTemplate = 'destination' | 'accompaniment' | 'ishoma' | 'resumption' | 'return' | 'custom';
+export type ActivityDescriptionOption = 'default' | 'evaluation' | 'return_home' | 'custom';
+export type ActivityDescriptionOptionItem = { value: ActivityDescriptionOption; label: string };
 
 export type ActivityDateGroup = {
   dateKey: string;
@@ -15,6 +22,8 @@ export type ActivityDateGroup = {
 };
 
 export type DestinationType = 'desa' | 'kelurahan';
+export type TripActivityType = 'pengawasan_pencacahan' | 'pencacahan';
+export type PdfOrientation = 'landscape' | 'portrait';
 
 export type DocumentationPhoto = {
   base64: string;
@@ -31,10 +40,13 @@ export type ReportDraft = {
   nip: string;
   position: string;
   taskNumber: string;
+  activityType?: TripActivityType | '';
   purpose: string;
   village: string;
   villageType?: DestinationType | '';
   district: string;
+  purposeStart?: string;
+  purposeEnd?: string;
   tripStart: string;
   tripEnd: string;
   titleYear: string;
@@ -42,8 +54,10 @@ export type ReportDraft = {
   reportDate: string;
   place: string;
   activities: Activity[];
+  activityTemplateVersion?: number;
   documentationPhoto?: DocumentationPhoto | null;
   documentationPhotos?: DocumentationPhoto[];
+  pdfOrientation?: PdfOrientation;
 };
 
 export type EmployeeProfile = {
@@ -74,13 +88,17 @@ export type ReportWorkbookLayout = {
 
 export const blankProfile: EmployeeProfile = { name: '', nip: '', position: '' };
 
-export function newActivity(date = ''): Activity {
+export function newActivity(date = '', descriptionTemplate: ActivityDescriptionTemplate = 'custom'): Activity {
+  const defaultOption = activityOptionsForTemplate(descriptionTemplate)[0];
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     date,
     startTime: '',
     endTime: '',
-    description: '',
+    description: descriptionTemplate === 'ishoma' ? 'Ishoma' : defaultOption?.label ?? '',
+    descriptionTemplate,
+    descriptionOption: 'default',
+    descriptionEditable: false,
     problem: '',
     solution: '',
   };
@@ -98,19 +116,42 @@ export function newReport(profile: EmployeeProfile = blankProfile): ReportDraft 
     nip: profile.nip,
     position: profile.position,
     taskNumber: '',
+    activityType: '',
     purpose: '',
     village: '',
     villageType: '',
     district: '',
+    purposeStart: '',
+    purposeEnd: '',
     tripStart: '',
     tripEnd: '',
     titleYear: String(today.getFullYear()),
     titleYearEdited: false,
     reportDate: date,
     place: '',
-    activities: [newActivity()],
+    activities: [newActivity('', 'destination')],
+    activityTemplateVersion: 1,
     documentationPhotos: [],
+    pdfOrientation: 'landscape',
   };
+}
+
+export function getPdfOrientation(report: Pick<ReportDraft, 'pdfOrientation'>): PdfOrientation {
+  return report.pdfOrientation === 'portrait' ? 'portrait' : 'landscape';
+}
+
+export function getSignatureBlockWidthPoints(report: ReportDraft, scale = 1): number {
+  const signatureLines = [
+    `${report.place}, ${formatDate(report.reportDate)}`,
+    'Yang Melakukan Perjadin,',
+    report.employeeName,
+    report.nip.trim() === '-' ? '' : `NIP. ${report.nip}`,
+  ];
+  const longestLine = Math.max(1, ...signatureLines.map((line) => line.length));
+  const pageWidth = getPdfOrientation(report) === 'portrait' ? 595.28 : 841.89;
+  const contentWidth = pageWidth - 43.2;
+  const estimatedTextWidth = Math.ceil(longestLine * 11 * scale * 0.64 + 16);
+  return Math.min(contentWidth, Math.max(96, estimatedTextWidth));
 }
 
 export function duplicateReportDraft(draft: ReportDraft): ReportDraft {
@@ -135,8 +176,8 @@ export function toIndonesianDate(date: Date): string {
   return `${date.getDate()} ${monthNames[date.getMonth()]} ${date.getFullYear()}`;
 }
 
-export function parseDate(input: string): Date | null {
-  const value = input.trim();
+export function parseDate(input: string | undefined | null): Date | null {
+  const value = input?.trim() ?? '';
   if (!value) return null;
   const numeric = value.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
   if (numeric) {
@@ -152,9 +193,119 @@ export function parseDate(input: string): Date | null {
   return null;
 }
 
-export function formatDate(input: string): string {
+export function formatDate(input: string | undefined | null): string {
   const date = parseDate(input);
-  return date ? toIndonesianDate(date) : input.trim();
+  return date ? toIndonesianDate(date) : input?.trim() ?? '';
+}
+
+export function tripActivityTypeLabel(type: TripActivityType | '' | undefined): string {
+  if (type === 'pengawasan_pencacahan') return 'Pengawasan Pencacahan';
+  if (type === 'pencacahan') return 'Pencacahan';
+  return '';
+}
+
+export function formatTripPurpose(report: Pick<ReportDraft, 'activityType' | 'purpose' | 'purposeStart' | 'purposeEnd'>): string {
+  const activityType = tripActivityTypeLabel(report.activityType);
+  const activityName = report.purpose.trim();
+  const start = report.purposeStart?.trim() ? formatDate(report.purposeStart) : '';
+  const end = report.purposeEnd?.trim() ? formatDate(report.purposeEnd) : '';
+  const period = start && end
+    ? ` pada ${start} s.d. ${end}`
+    : start || end
+      ? ` pada ${start || end}`
+      : '';
+  return `Melaksanakan ${[activityType, activityName].filter(Boolean).join(' ')}${period}`;
+}
+
+function activityOptionsForTemplate(template?: ActivityDescriptionTemplate): ActivityDescriptionOptionItem[] {
+  if (template === 'accompaniment' || template === 'resumption') {
+    const defaultLabel = template === 'accompaniment' ? 'Melakukan pendampingan pencacahan' : 'Melanjutkan pendampingan pencacahan';
+    return [
+      { value: 'default', label: defaultLabel },
+      { value: 'evaluation', label: 'Evaluasi pencacahan' },
+    ];
+  }
+  if (template === 'return') {
+    return [
+      { value: 'default', label: 'Perjalanan pulang ke kantor BPS Kabupaten Merangin' },
+      { value: 'return_home', label: 'Perjalanan Pulang' },
+    ];
+  }
+  return [];
+}
+
+export function getActivityDescriptionOptions(activity: Activity): ActivityDescriptionOptionItem[] {
+  return activityOptionsForTemplate(activity.descriptionTemplate);
+}
+
+export function normalizeActivityTemplates(report: ReportDraft): ReportDraft {
+  if (report.activityTemplateVersion === 1) {
+    return {
+      ...report,
+      activities: report.activities.map((activity) => ({
+        ...activity,
+        descriptionOption: activity.descriptionOption ?? 'default',
+        descriptionEditable: activity.descriptionEditable ?? false,
+      })),
+    };
+  }
+
+  const templatesByOrder: ActivityDescriptionTemplate[] = ['destination', 'accompaniment', 'ishoma', 'resumption', 'return'];
+  const preserveCompletedText = isComplete(report);
+  const activities = report.activities.map((activity, index) => {
+    const positionalTemplate = templatesByOrder[index] ?? 'custom';
+    const template = activity.descriptionTemplate && activity.descriptionTemplate !== 'custom'
+      ? activity.descriptionTemplate
+      : positionalTemplate;
+    const options = activityOptionsForTemplate(template);
+    const matchingOption = options.find((option) => option.label === activity.description.trim());
+    const selectedOption = activity.description.trim()
+      ? matchingOption?.value ?? 'custom'
+      : options.some((option) => option.value === activity.descriptionOption)
+        ? activity.descriptionOption!
+        : 'default';
+    const defaultLabel = options.find((option) => option.value === selectedOption)?.label;
+    const description = activity.description.trim()
+      ? activity.description
+      : template === 'ishoma'
+        ? 'Ishoma'
+        : template === 'destination' && !preserveCompletedText
+          ? ''
+          : defaultLabel ?? '';
+    return {
+      ...activity,
+      descriptionTemplate: template,
+      description: template === 'destination' && !preserveCompletedText && !activity.descriptionEditable ? '' : description,
+      descriptionOption: selectedOption,
+      descriptionEditable: activity.descriptionEditable ?? false,
+    };
+  });
+  return { ...report, activityTemplateVersion: 1, activities };
+}
+
+export function nextActivityTemplate(activities: Activity[]): ActivityDescriptionTemplate {
+  const nextTemplate = (['accompaniment', 'ishoma', 'resumption', 'return'] as const)
+    .find((template) => !activities.some((activity) => activity.descriptionTemplate === template));
+  return nextTemplate ?? 'custom';
+}
+
+export function reportActivityDescription(
+  report: Pick<ReportDraft, 'activities' | 'villageType' | 'village' | 'district'>,
+  activity: Activity,
+): string {
+  const template = activity.descriptionTemplate ?? (report.activities[0]?.id === activity.id ? 'destination' : 'custom');
+  if (activity.descriptionEditable || template === 'custom') return activity.description;
+  if (template === 'destination') {
+    if (activity.description.trim()) return activity.description;
+    const villageType = destinationTypeLabel(report.villageType) || 'Desa';
+    const village = report.village.trim() || 'tujuan';
+    const district = report.district.trim() || 'tujuan';
+    return `Perjalanan menuju ${villageType} ${village}, Kecamatan ${district}`;
+  }
+  if (activity.description.trim()) return activity.description;
+  if (template === 'ishoma') return 'Ishoma';
+  const options = activityOptionsForTemplate(template);
+  return options.find((option) => option.value === (activity.descriptionOption ?? 'default'))?.label ?? options[0]?.label ?? activity.description;
 }
 
 export function groupActivitiesByDate(activities: Activity[]): ActivityDateGroup[] {
@@ -194,15 +345,21 @@ export function missingRequired(report: ReportDraft): string[] {
   if (!report.nip.trim()) missing.push('NIP (isi “-” jika tidak ada)');
   if (!report.position.trim()) missing.push('jabatan');
   if (!report.taskNumber.trim()) missing.push('nomor surat tugas');
-  if (!report.purpose.trim()) missing.push('tujuan perjalanan dinas');
+  if (!report.activityType) missing.push('jenis kegiatan');
+  if (!report.purpose.trim()) missing.push('nama kegiatan');
   if (report.villageType === '') missing.push('jenis wilayah tujuan');
   if (!(report.village ?? '').trim()) missing.push('nama desa/kelurahan tujuan');
   if (!(report.district ?? '').trim()) missing.push('kecamatan tujuan');
   const tripStart = parseDate(report.tripStart);
   const tripEnd = parseDate(report.tripEnd);
-  if (!tripStart) missing.push('tanggal mulai perjalanan');
-  if (!tripEnd) missing.push('tanggal akhir perjalanan');
-  if (tripStart && tripEnd && tripEnd < tripStart) missing.push('rentang tanggal perjalanan yang benar');
+  const purposeStart = parseDate(report.purposeStart);
+  const purposeEnd = parseDate(report.purposeEnd);
+  if (report.purposeStart?.trim() && !purposeStart) missing.push('tanggal mulai kegiatan yang benar');
+  if (report.purposeEnd?.trim() && !purposeEnd) missing.push('tanggal akhir kegiatan yang benar');
+  if (purposeStart && purposeEnd && purposeEnd < purposeStart) missing.push('rentang tanggal kegiatan pada tujuan perjadin yang benar');
+  if (!tripStart) missing.push('tanggal mulai perjadin');
+  if (!tripEnd) missing.push('tanggal akhir perjadin');
+  if (tripStart && tripEnd && tripEnd < tripStart) missing.push('rentang Waktu Perjadin yang benar');
   if (!report.titleYear.trim()) missing.push('tahun pada judul');
   if (!parseDate(report.reportDate)) missing.push('tanggal pembuatan laporan');
   if (!report.place.trim()) missing.push('tempat pembuatan laporan');
@@ -215,7 +372,7 @@ export function missingRequired(report: ReportDraft): string[] {
     if (!activityDate) incomplete.push('tanggal');
     if (!start) incomplete.push('jam mulai');
     if (!end) incomplete.push('jam selesai');
-    if (!activity.description.trim()) incomplete.push('uraian');
+    if (!reportActivityDescription(report, activity).trim()) incomplete.push('uraian');
     if (start !== null && end !== null && end < start) incomplete.push('rentang jam yang benar');
     if (activityDate && tripStart && tripEnd && (activityDate < tripStart || activityDate > tripEnd)) incomplete.push('tanggal di dalam periode perjadin');
     if (incomplete.length) missing.push(`rincian kegiatan ${index + 1}: ${incomplete.join(', ')}`);
@@ -254,10 +411,11 @@ export function outputFilename(report: ReportDraft, extension: 'pdf' | 'xlsx' | 
   return `Perjadin_${safeName}_${endLabel}.${extension}`;
 }
 
-export function reportHtml(report: ReportDraft, options: { scale?: number; includeSignature?: boolean } = {}): string {
+export function reportHtml(report: ReportDraft, options: { scale?: number; includeSignature?: boolean; forceSignaturePageBreak?: boolean; activityOnly?: boolean; throughActivityOnly?: boolean } = {}, preparedLayout?: ReportWorkbookLayout): string {
   const scale = Math.min(1, Math.max(0.7, options.scale ?? 1));
   const includeSignature = options.includeSignature !== false;
-  const layout = createReportWorkbookLayout(report);
+  const orientation = getPdfOrientation(report);
+  const layout = preparedLayout ?? createReportWorkbookLayout(report);
   const cellText = (value: string | number | undefined) => value === undefined || value === ''
     ? '&nbsp;'
     : escapeHtml(String(value));
@@ -316,13 +474,31 @@ export function reportHtml(report: ReportDraft, options: { scale?: number; inclu
   const renderTableRows = (className: string, start: number, end: number) => end > start
     ? `<table class="report ${className}"><colgroup>${columnTags}</colgroup><tbody>${layout.rows.slice(start, end).map((row, offset) => renderRow(row, start + offset)).join('')}</tbody></table>`
     : '';
+  const renderPortraitSignatureTable = (start: number, end: number) => {
+    const contentWidth = 595.28 - 43.2;
+    const widthPercent = Math.min(100, getSignatureBlockWidthPoints(report, scale) / contentWidth * 100);
+    const rows = layout.rows.slice(start, end).map((row) => row.length === 0
+      ? '<tr class="blank-row"><td>&nbsp;</td></tr>'
+      : `<tr class="signature-row"><td class="center">${cellText(row[4])}</td></tr>`).join('');
+    return `<table class="report signature-block signature-block-portrait" style="width:${widthPercent.toFixed(3)}%"><colgroup><col style="width:100%"></colgroup><tbody>${rows}</tbody></table>`;
+  };
+  const activityTable = layout.tableHeaderRow >= 0
+    ? `<table class="report activity-table"><colgroup>${columnTags}</colgroup><thead><tr>${layout.rows[layout.tableHeaderRow].slice(0, 5).map((value) => `<th class="activity-cell">${cellText(value)}</th>`).join('')}</tr></thead><tbody>${layout.rows.slice(layout.tableHeaderRow + 1, layout.activityEndRow + 1).map((row, offset) => renderRow(row, layout.tableHeaderRow + 1 + offset)).join('')}</tbody></table>`
+    : '';
   const bottomTables = layout.signatureBlockStartRow >= 0
     ? includeSignature
-      ? `${renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)}${renderTableRows('signature-block', layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)}${renderTableRows('report-bottom', layout.signatureBlockEndRow + 1, layout.rows.length)}`
+      ? `${renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)}${orientation === 'portrait' ? renderPortraitSignatureTable(layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1) : renderTableRows('signature-block', layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)}${renderTableRows('report-bottom', layout.signatureBlockEndRow + 1, layout.rows.length)}`
       : renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)
     : renderTableRows('report-bottom', layout.activityEndRow + 1, layout.rows.length);
+  const documentContent = options.activityOnly
+    ? activityTable
+    : options.throughActivityOnly && layout.tableHeaderRow >= 0
+      ? `${renderTableRows('report-top', 0, layout.tableHeaderRow)}${activityTable}`
+    : layout.tableHeaderRow >= 0
+      ? `${renderTableRows('report-top', 0, layout.tableHeaderRow)}${activityTable}${bottomTables}`
+      : `<table class="report"><colgroup>${columnTags}</colgroup><tbody>${layout.rows.map(renderRow).join('')}</tbody></table>`;
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><style>
-    @page { size: A4 landscape; margin: 11.43mm 7.62mm; }
+    @page { size: A4 ${orientation}; margin: 11.43mm 7.62mm; }
     * { box-sizing: border-box; } body { margin: 0; font: ${11 * scale}pt Calibri, Arial, sans-serif; color: #111; }
     .report { border-collapse: collapse; table-layout: fixed; width: ${100 * scale}%; margin-left: auto; margin-right: auto; }
     .report td, .report th { border: 0; padding: 0 ${2 * scale}px; line-height: ${15 * scale}pt; vertical-align: bottom; text-align: left; font-size: ${11 * scale}pt; }
@@ -331,21 +507,18 @@ export function reportHtml(report: ReportDraft, options: { scale?: number; inclu
     .report .identity-label { white-space: pre-wrap; }
     .report .identity-row td { vertical-align: top; }
     .report .activity-cell { border: ${scale}px solid #333; padding: ${3 * scale}px ${5 * scale}px; vertical-align: middle; page-break-inside: avoid; }
-    .activity-table { page-break-inside: auto; }
+    .activity-table { page-break-inside: avoid; break-inside: avoid; }
     .activity-table thead { display: table-header-group; }
     .activity-table tbody tr { page-break-inside: avoid; break-inside: avoid; }
-    .signature-block, .signature-block tr { page-break-inside: avoid; break-inside: avoid; }
+    .signature-block { page-break-before: ${options.forceSignaturePageBreak ? 'always' : 'auto'}; break-before: ${options.forceSignaturePageBreak ? 'page' : 'auto'}; page-break-inside: avoid; break-inside: avoid; }
+    .signature-block-portrait { margin-left: auto; margin-right: 0; }
+    .signature-block-portrait td { overflow-wrap: anywhere; word-break: break-word; }
+    .signature-block tr { page-break-inside: avoid; break-inside: avoid; }
     .signature-block .signature-row td { padding-top: ${2.5 * scale}px; padding-bottom: ${2.5 * scale}px; }
     .report th.activity-cell { font-weight: bold; text-align: center; }
     .report .center { text-align: center; }
     .report .blank-row td { height: ${15 * scale}pt; line-height: ${15 * scale}pt; padding: 0; }
-  </style></head><body>
-    ${layout.tableHeaderRow >= 0
-      ? `${renderTableRows('report-top', 0, layout.tableHeaderRow)}
-        <table class="report activity-table"><colgroup>${columnTags}</colgroup><thead><tr>${layout.rows[layout.tableHeaderRow].slice(0, 5).map((value) => `<th class="activity-cell">${cellText(value)}</th>`).join('')}</tr></thead><tbody>${layout.rows.slice(layout.tableHeaderRow + 1, layout.activityEndRow + 1).map((row, offset) => renderRow(row, layout.tableHeaderRow + 1 + offset)).join('')}</tbody></table>
-        ${bottomTables}`
-      : `<table class="report"><colgroup>${columnTags}</colgroup><tbody>${layout.rows.map(renderRow).join('')}</tbody></table>`}
-  </body></html>`;
+  </style></head><body>${documentContent}</body></html>`;
 }
 
 export function createWorkbookRows(report: ReportDraft): (string | number)[][] {
@@ -355,7 +528,7 @@ export function createWorkbookRows(report: ReportDraft): (string | number)[][] {
     ...group.activities.map((activity) => [
       '',
       activityTimeLabel(activity),
-      activity.description || '-',
+      reportActivityDescription(report, activity) || '-',
       activity.problem.trim() || '-',
       activity.solution.trim() || '-',
     ]),
@@ -373,7 +546,7 @@ export function createWorkbookRows(report: ReportDraft): (string | number)[][] {
     ['  Nama/NIP', '', `: ${report.employeeName}/${report.nip}`],
     ['  Jabatan', '', `: ${report.position}`],
     ['  No. Surat Tugas pada SPD', '', `: ${report.taskNumber}`],
-    ['  Tujuan Perjadin', '', `: ${report.purpose}`],
+    ['  Tujuan Perjadin', '', `: ${formatTripPurpose(report)}`],
     ['  Waktu Perjadin/Lama Perjadin', '', `: ${formatDate(report.tripStart)}${report.tripStart !== report.tripEnd ? ` s.d. ${formatDate(report.tripEnd)}` : ''}/${duration ?? '-'} hari`],
     [],
     ['Laporan Hasil Perjalanan Dinas:'],

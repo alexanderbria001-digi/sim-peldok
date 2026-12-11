@@ -1,20 +1,22 @@
+import { InteractivePressable as Pressable } from '../components/interactive-pressable';
 import { useCallback, useMemo, useState, type ComponentProps } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useRouter } from 'expo-router';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
 import { AppText as Text, AppTextInput as TextInput } from '../components/app-text';
-import { BrandMark } from '../components/brand';
 import { DestinationTypePicker } from '../components/destination-type-picker';
-import { AndroidMenuButton } from '../components/android-navigation';
-import { colors, shadows } from '../lib/theme';
-import { calendarDateFromKey, calendarDateKey, calendarDateLabel, calendarDocumentLabel, calendarDocumentShortLabel, reportActivityHasDate, reportCoversDate, reportDateFromCalendarKey, type CalendarDocumentType, type CalendarEntry, type CalendarEvent } from '../lib/calendar';
+import { PageHeader } from '../components/ui';
+import { useToast } from '../components/toast';
+import { colors, liquidGlassSurface, pageBackground, shadows } from '../lib/theme';
+import { calendarDateFromKey, calendarDateKey, calendarDateLabel, calendarDocumentLabel, calendarDocumentShortLabel, reportCoversDate, reportDateFromCalendarKey, type CalendarDocumentType, type CalendarEntry, type CalendarEvent } from '../lib/calendar';
 import { getCalendarEntries, getDrafts, getProfile, saveCalendarEntry, saveDraft } from '../lib/local/sqlite';
 import { destinationTypeLabel, destinationVillagePlaceholder, newActivity, newReport, type DestinationType, type ReportDraft } from '../lib/report';
 import { useSession } from '../lib/session';
-import { synchronizeCalendarEntries, synchronizeDrafts } from '../lib/sync';
+import { useWorkspaceFocusEffect, useWorkspaceSync } from '../lib/workspace-sync';
 
 const weekDays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 const monthFormat = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' });
+const monthNames = Array.from({ length: 12 }, (_, index) => new Date(2020, index, 1).toLocaleDateString('id-ID', { month: 'long' }));
 
 function typeColor(type: CalendarDocumentType) {
   if (type === 'perjadin') return colors.accent;
@@ -70,7 +72,7 @@ function buildEvents(drafts: ReportDraft[], entries: CalendarEntry[], keys: stri
   });
 
   drafts.filter((draft) => draft.identityMode === 'self').forEach((draft) => {
-    const keysWithDraft = keys.filter((key) => reportCoversDate(draft.tripStart, draft.tripEnd, key) || reportActivityHasDate(draft.activities, key));
+    const keysWithDraft = keys.filter((key) => reportCoversDate(draft.tripStart, draft.tripEnd, key));
     keysWithDraft.forEach((key) => {
       const replacedByPlan = entries.some((entry) => !entry.deleted && entry.documentType === 'perjadin' && entry.date === key && entry.draftId === draft.id);
       if (replacedByPlan) return;
@@ -96,11 +98,16 @@ export default function CalendarScreen() {
   const database = useSQLiteContext();
   const session = useSession();
   const router = useRouter();
+  const showToast = useToast();
   const { width } = useWindowDimensions();
   const wide = width >= 1000;
   const compact = width < 430;
+  const smallPhone = width < 380;
   const today = new Date();
   const [month, setMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [yearPickerOpen, setYearPickerOpen] = useState(false);
+  const [pickerYear, setPickerYear] = useState(() => today.getFullYear());
   const [selectedDate, setSelectedDate] = useState(() => calendarDateKey(today));
   const [entries, setEntries] = useState<CalendarEntry[]>([]);
   const [drafts, setDrafts] = useState<ReportDraft[]>([]);
@@ -112,7 +119,7 @@ export default function CalendarScreen() {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [removingId, setRemovingId] = useState('');
-  const [syncMessage, setSyncMessage] = useState('Menampilkan data perangkat ini');
+  const { synchronize, syncing, statusMessage } = useWorkspaceSync();
   const [message, setMessage] = useState('');
 
   const days = useMemo(() => createMonthDays(month), [month]);
@@ -121,6 +128,8 @@ export default function CalendarScreen() {
   const selectedEvents = eventMap.get(selectedDate) ?? [];
   const entriesForSelectedDate = entries.filter((entry) => !entry.deleted && entry.documentType === 'perjadin' && entry.date === selectedDate);
   const isToday = selectedDate === calendarDateKey(today);
+  const pickerYearStart = Math.floor(pickerYear / 12) * 12;
+  const pickerYears = Array.from({ length: 12 }, (_, index) => pickerYearStart + index);
 
   const loadLocal = useCallback(async () => {
     const ownerId = session.user?.id;
@@ -140,33 +149,32 @@ export default function CalendarScreen() {
     setProfile(nextProfile);
   }, [database, session.user?.id]);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      await loadLocal();
-    } catch {
-      setSyncMessage('Agenda lokal belum dapat dibuka');
-      return;
-    } finally {
-      setLoading(false);
-    }
-    if (!session.user) { setSyncMessage('Tersimpan pada perangkat'); return; }
-    try {
-      await synchronizeDrafts(database, session.user);
-      await synchronizeCalendarEntries(database, session.user);
-      setSyncMessage('Tersinkron ke akun');
-    } catch { setSyncMessage('Offline · perubahan tersimpan di perangkat'); }
-    try { await loadLocal(); } catch { setSyncMessage('Agenda lokal belum dapat diperbarui'); }
-  }, [database, loadLocal, session.user]);
+  useWorkspaceFocusEffect(useCallback(() => {
+    void loadLocal()
+      .catch(() => showToast('Agenda lokal belum dapat dibuka.', 'error'))
+      .finally(() => setLoading(false));
+  }, [loadLocal, showToast]));
 
-  useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
-
-  const changeMonth = (delta: -1 | 1) => {
-    const nextMonth = new Date(month.getFullYear(), month.getMonth() + delta, 1);
+  const selectCalendarMonth = (year: number, monthIndex: number) => {
+    const nextMonth = new Date(year, monthIndex, 1);
     const selected = calendarDateFromKey(selectedDate);
     const selectedDay = Math.min(selected?.getDate() ?? 1, new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate());
     setMonth(nextMonth);
+    setPickerYear(nextMonth.getFullYear());
     setSelectedDate(calendarDateKey(new Date(nextMonth.getFullYear(), nextMonth.getMonth(), selectedDay)));
+  };
+
+  const changeMonth = (delta: -1 | 1) => {
+    const nextMonth = new Date(month.getFullYear(), month.getMonth() + delta, 1);
+    selectCalendarMonth(nextMonth.getFullYear(), nextMonth.getMonth());
+  };
+
+  const toggleMonthPicker = () => {
+    if (!monthPickerOpen) {
+      setPickerYear(month.getFullYear());
+      setYearPickerOpen(false);
+    }
+    setMonthPickerOpen((open) => !open);
   };
 
   const selectDate = (key: string) => {
@@ -221,20 +229,12 @@ export default function CalendarScreen() {
       setVillage('');
       setVillageType('');
       setDistrict('');
-      setMessage('Rencana tersimpan dan draft Perjadin ditambahkan ke Ruang kerja.');
-
-      if (session.user) {
-        try {
-          await synchronizeDrafts(database, session.user);
-          await synchronizeCalendarEntries(database, session.user);
-          setSyncMessage('Tersinkron ke akun');
-        } catch {
-          setSyncMessage('Offline · perubahan tersimpan di perangkat');
-        }
-        await loadLocal();
-      }
+      setMessage('');
+      showToast('Rencana tersimpan di perangkat dan draft Perjadin ditambahkan ke Ruang kerja.');
     } catch (error) {
-      setMessage(`Rencana belum tersimpan. ${error instanceof Error ? error.message : 'Coba kembali.'}`);
+      const errorMessage = `Rencana belum tersimpan. ${error instanceof Error ? error.message : 'Coba kembali.'}`;
+      setMessage(errorMessage);
+      showToast(errorMessage, 'error');
     } finally {
       setSaving(false);
     }
@@ -242,17 +242,17 @@ export default function CalendarScreen() {
 
   const removePlan = async (entry: CalendarEntry) => {
     setRemovingId(entry.id);
-    const deleted = await saveCalendarEntry(database, { ...entry, deleted: true });
-    setEntries((current) => current.map((item) => item.id === entry.id ? deleted : item));
-    if (session.user) {
-      try {
-        await synchronizeCalendarEntries(database, session.user);
-        setSyncMessage('Tersinkron ke akun');
-      } catch {
-        setSyncMessage('Offline · perubahan tersimpan di perangkat');
-      }
+    try {
+      const deleted = await saveCalendarEntry(database, { ...entry, deleted: true });
+      setEntries((current) => current.map((item) => item.id === entry.id ? deleted : item));
+      showToast('Catatan rencana dihapus dari kalender perangkat.');
+    } catch (error) {
+      const errorMessage = `Catatan belum berhasil dihapus. ${error instanceof Error ? error.message : 'Coba kembali.'}`;
+      setMessage(errorMessage);
+      showToast(errorMessage, 'error');
+    } finally {
+      setRemovingId('');
     }
-    setRemovingId('');
   };
 
   const confirmRemovePlan = (entry: CalendarEntry) => {
@@ -271,31 +271,59 @@ export default function CalendarScreen() {
 
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
-      <View style={styles.topbar}>
-        <View style={styles.titleCopy}>
-          <View style={styles.brandLine}><BrandMark size={24} /><Text style={styles.brand}>SIMPEL-DOK</Text><Text style={styles.brandContext}>PERENCANAAN KANTOR</Text></View>
-          <Text style={styles.kicker}>DOKUMEN & KEGIATAN</Text>
-          <Text style={styles.title}>Kalender</Text>
-          <Text style={styles.subtitle}>Tanggal perjalanan dari draft dan catatan rencana dalam satu agenda.</Text>
-        </View>
-        <View style={styles.topActions}>
-          <Text style={styles.syncLabel}>{syncMessage}</Text>
-          <FocusablePressable disabled={saving} accessibilityRole="button" accessibilityLabel="Sinkronkan kalender" onPress={() => void refresh()} style={styles.syncButton}><Text style={styles.syncButtonText}>Sinkronkan</Text></FocusablePressable>
-          <FocusablePressable accessibilityRole="button" onPress={() => router.replace('/')} style={styles.backButton}><Text style={styles.backText}>← Beranda</Text></FocusablePressable>
-          <AndroidMenuButton />
-        </View>
-      </View>
+      <PageHeader
+        brand
+        eyebrow="DOKUMEN & KEGIATAN"
+        title="Kalender"
+        description="Tanggal perjalanan dari draft dan catatan rencana dalam satu agenda."
+        rightContent={<View style={styles.headerControlGroup}>
+          <Text style={styles.syncLabel}>{syncing ? 'Sedang menyinkronkan…' : statusMessage}</Text>
+          <View style={styles.topActions}>
+            <FocusablePressable disabled={saving || loading || syncing} accessibilityRole="button" accessibilityLabel="Sinkronkan kalender" onPress={() => void synchronize()} style={styles.syncButton}><Text style={styles.syncButtonText}>⟳ Sinkronkan</Text></FocusablePressable>
+            <FocusablePressable accessibilityRole="button" onPress={() => router.replace('/')} style={styles.backButton}><Text style={styles.backText}>← Beranda</Text></FocusablePressable>
+
+          </View>
+        </View>}
+      />
 
       {loading && <View style={styles.loadingBanner}><ActivityIndicator size="small" color={colors.blue} /><Text style={styles.loadingText}>Memuat agenda tersimpan…</Text></View>}
 
       <View style={[styles.columns, wide && styles.columnsWide]}>
-        <View style={[styles.calendarPanel, wide && styles.calendarPanelWide, compact && styles.calendarPanelCompact]}>
-          <View style={styles.monthHeader}>
-            <View><Text style={styles.panelKicker}>KALENDER BULANAN</Text><Text style={styles.monthTitle}>{monthFormat.format(month)}</Text></View>
-            <View style={styles.monthControls}>
-              <FocusablePressable accessibilityRole="button" accessibilityLabel="Bulan sebelumnya" onPress={() => changeMonth(-1)} style={styles.monthButton}><Text style={styles.monthButtonText}>←</Text></FocusablePressable>
-              <FocusablePressable accessibilityRole="button" accessibilityLabel="Bulan berikutnya" onPress={() => changeMonth(1)} style={styles.monthButton}><Text style={styles.monthButtonText}>→</Text></FocusablePressable>
+        <View style={[styles.calendarPanel, Platform.OS === 'web' && styles.calendarPanelWeb, wide && styles.calendarPanelWide, compact && styles.calendarPanelCompact]}>
+          <View style={styles.monthHeaderSection}>
+            <View style={[styles.monthHeader, smallPhone && styles.monthHeaderSmallPhone]}>
+              <View>
+                <Text style={styles.panelKicker}>KALENDER BULANAN</Text>
+                <FocusablePressable accessibilityRole="button" accessibilityLabel={`Pilih bulan dan tahun, ${monthFormat.format(month)}`} accessibilityState={{ expanded: monthPickerOpen }} onPress={toggleMonthPicker} style={styles.monthTitleTrigger}>
+                  <Text style={[styles.monthTitle, smallPhone && styles.monthTitleSmallPhone]}>{monthFormat.format(month)}</Text>
+                  <Text style={[styles.monthTitleChevron, monthPickerOpen && styles.monthTitleChevronOpen]}>⌄</Text>
+                </FocusablePressable>
+              </View>
+              <View style={styles.monthControls}>
+                <FocusablePressable accessibilityRole="button" accessibilityLabel="Bulan sebelumnya" onPress={() => changeMonth(-1)} style={styles.monthButton}><Text style={styles.monthButtonText}>←</Text></FocusablePressable>
+                <FocusablePressable accessibilityRole="button" accessibilityLabel="Bulan berikutnya" onPress={() => changeMonth(1)} style={styles.monthButton}><Text style={styles.monthButtonText}>→</Text></FocusablePressable>
+              </View>
             </View>
+            {monthPickerOpen ? <View style={styles.monthPickerPanel}>
+              <View style={styles.pickerYearHeader}>
+                <FocusablePressable accessibilityRole="button" accessibilityLabel="Tampilkan 12 tahun sebelumnya" onPress={() => setPickerYear((year) => year - 12)} style={styles.pickerYearArrow}><Text style={styles.monthButtonText}>←</Text></FocusablePressable>
+                <FocusablePressable accessibilityRole="button" accessibilityLabel={yearPickerOpen ? 'Kembali memilih bulan' : `Pilih tahun ${pickerYear}`} accessibilityState={{ expanded: yearPickerOpen }} onPress={() => setYearPickerOpen((open) => !open)} style={styles.pickerYearLabel}>
+                  <Text style={styles.pickerYearText}>{yearPickerOpen ? `${pickerYears[0]}–${pickerYears[pickerYears.length - 1]}` : pickerYear}</Text>
+                  <Text style={styles.pickerYearChevron}>{yearPickerOpen ? '⌃' : '⌄'}</Text>
+                </FocusablePressable>
+                <FocusablePressable accessibilityRole="button" accessibilityLabel="Tampilkan 12 tahun berikutnya" onPress={() => setPickerYear((year) => year + 12)} style={styles.pickerYearArrow}><Text style={styles.monthButtonText}>→</Text></FocusablePressable>
+              </View>
+              {yearPickerOpen
+                ? <View style={styles.yearOptions}>
+                  {pickerYears.map((year) => <FocusablePressable key={year} accessibilityRole="button" accessibilityLabel={`Pilih tahun ${year}`} accessibilityState={{ selected: year === pickerYear }} onPress={() => { setPickerYear(year); setYearPickerOpen(false); }} style={[styles.yearOption, year === pickerYear && styles.yearOptionSelected]}><Text style={[styles.monthOptionText, year === pickerYear && styles.monthOptionTextSelected]}>{year}</Text></FocusablePressable>)}
+                </View>
+                : <View style={styles.monthOptions}>
+                  {monthNames.map((name, index) => {
+                    const selected = month.getFullYear() === pickerYear && month.getMonth() === index;
+                    return <FocusablePressable key={name} accessibilityRole="button" accessibilityLabel={`Pilih ${name} ${pickerYear}`} accessibilityState={{ selected }} onPress={() => { selectCalendarMonth(pickerYear, index); setMonthPickerOpen(false); }} style={[styles.monthOption, selected && styles.monthOptionSelected]}><Text style={[styles.monthOptionText, selected && styles.monthOptionTextSelected]}>{name}</Text></FocusablePressable>;
+                  })}
+                </View>}
+            </View> : null}
           </View>
 
           <View style={styles.weekRow}>{weekDays.map((day) => <Text key={day} style={styles.weekDay}>{day}</Text>)}</View>
@@ -328,9 +356,9 @@ export default function CalendarScreen() {
           </View>
         </View>
 
-        <View style={[styles.agendaPanel, wide && styles.agendaPanelWide]}>
-          <View style={styles.agendaHeader}>
-            <View><Text style={styles.agendaKicker}>AGENDA TANGGAL</Text><Text style={styles.agendaDate}>{calendarDateLabel(selectedDate)}</Text></View>
+        <View style={[styles.agendaPanel, Platform.OS === 'web' && styles.agendaPanelWeb, wide && styles.agendaPanelWide]}>
+          <View style={[styles.agendaHeader, smallPhone && styles.agendaHeaderSmallPhone, Platform.OS === 'web' && styles.agendaHeaderWeb]}>
+            <View><Text style={[styles.agendaKicker, Platform.OS === 'web' && styles.agendaTextWeb]}>AGENDA TANGGAL</Text><Text style={[styles.agendaDate, Platform.OS === 'web' && styles.agendaTextWeb]}>{calendarDateLabel(selectedDate)}</Text></View>
             {isToday && <View style={styles.todayBadge}><Text style={styles.todayBadgeText}>HARI INI</Text></View>}
           </View>
 
@@ -348,12 +376,12 @@ export default function CalendarScreen() {
             />)}</View>}
 
           <View style={styles.planForm}>
-            <View style={styles.formHeading}><View><Text style={styles.formTitle}>Catat rencana Perjadin</Text><Text style={styles.formHint}>Rencana ini membuat draft laporan</Text></View><Text style={styles.formDate}>{calendarDateLabel(selectedDate, { day: 'numeric', month: 'short' })}</Text></View>
+            <View style={[styles.formHeading, smallPhone && styles.formHeadingSmallPhone]}><View style={styles.formHeadingCopy}><Text style={styles.formTitle}>Catat rencana Perjadin</Text><Text style={styles.formHint}>Rencana ini membuat draft laporan</Text></View><Text style={styles.formDate}>{calendarDateLabel(selectedDate, { day: 'numeric', month: 'short' })}</Text></View>
             <Text style={styles.formLabel}>Catatan / nama rencana</Text>
             <TextInput accessibilityLabel="Catatan atau nama rencana" value={note} onChangeText={(value) => { setNote(value); setMessage(''); }} placeholder="Contoh: Pendataan dan pengawasan lapangan" placeholderTextColor={colors.muted} multiline textAlignVertical="top" style={styles.noteInput} />
             <Text style={styles.locationHint}>Tujuan dapat dilengkapi sekarang atau nanti di Ruang kerja.</Text>
             <DestinationTypePicker value={villageType} onChange={setVillageType} />
-            <View style={styles.destinationFields}>
+            <View style={[styles.destinationFields, smallPhone && styles.destinationFieldsSmallPhone]}>
               <View style={styles.destinationField}><Text style={styles.formLabel}>{destinationTypeLabel(villageType) || 'Desa/kelurahan'} tujuan</Text><TextInput accessibilityLabel={`${destinationTypeLabel(villageType) || 'Desa atau kelurahan'} tujuan`} editable={Boolean(villageType)} value={village} onChangeText={setVillage} placeholder={destinationVillagePlaceholder(villageType)} placeholderTextColor={colors.muted} style={[styles.input, !villageType && styles.inputDisabled]} /></View>
               <View style={styles.destinationField}><Text style={styles.formLabel}>Kecamatan</Text><TextInput accessibilityLabel="Kecamatan tujuan" value={district} onChangeText={setDistrict} placeholder="Contoh: Bangko" placeholderTextColor={colors.muted} style={styles.input} /></View>
             </View>
@@ -381,7 +409,7 @@ function FocusablePressable(props: ComponentProps<typeof Pressable>) {
 }
 
 function CalendarEventRow({ event, onOpen, onDelete, removing }: { event: CalendarEvent; onOpen: () => void; onDelete?: () => void; removing: boolean }) {
-  const content = <View style={[styles.eventRow, { borderLeftColor: typeColor(event.documentType) }]}>
+  const content = <View style={[styles.eventRow, Platform.OS === 'web' && styles.eventRowWeb, { borderLeftColor: typeColor(event.documentType) }]}>
     <View style={styles.eventTopline}><View style={[styles.eventType, { backgroundColor: typeSoftColor(event.documentType) }]}><Text style={[styles.eventTypeText, { color: typeColor(event.documentType) }]}>{calendarDocumentShortLabel(event.documentType)}</Text></View><Text style={styles.eventStatus}>{event.isPlan ? 'RENCANA' : 'DARI DRAFT'}</Text></View>
     <Text style={styles.eventTitle}>{event.title || calendarDocumentLabel(event.documentType)}</Text>
     {event.detail ? <Text style={styles.eventDetail}>{event.detail}</Text> : null}
@@ -395,17 +423,25 @@ function CalendarEventRow({ event, onOpen, onDelete, removing }: { event: Calend
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.page },
-  content: { width: '100%', maxWidth: 1360, alignSelf: 'center', paddingHorizontal: 14, paddingTop: 18, paddingBottom: 48 }, contentCompact: { paddingHorizontal: 4 }, loadingBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, borderWidth: 1, borderColor: colors.blueLine, backgroundColor: colors.blueSoft }, loadingText: { color: colors.blueDeep, fontSize: 11 }, focusedControl: { borderColor: colors.blueDeep, borderWidth: 2 }, pressedControl: { opacity: 0.84 },
+  page: { flex: 1, backgroundColor: colors.page, ...(Platform.OS === 'web' ? pageBackground : {}) },
+  content: { width: '100%', maxWidth: 1360, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 24, paddingBottom: 52 }, contentCompact: { paddingHorizontal: 12 }, loadingBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, borderWidth: 1, borderColor: colors.blueLine, backgroundColor: colors.blueSoft }, loadingText: { color: colors.blueDeep, fontSize: 11 }, focusedControl: { borderColor: colors.blueDeep, borderWidth: 2 }, pressedControl: { opacity: 0.84 },
   topbar: { backgroundColor: colors.blueDeep, borderWidth: 2, borderColor: colors.blue, borderLeftWidth: 6, borderLeftColor: colors.accentBright, borderRadius: 15, paddingHorizontal: 20, paddingVertical: 18, marginBottom: 18, ...shadows.raised, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 16 },
   titleCopy: { flex: 1, minWidth: 240 }, brandLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }, brand: { color: colors.surface, fontSize: 13, fontWeight: '700', letterSpacing: 1.1 }, brandContext: { color: '#DCE8FF', fontSize: 10, letterSpacing: 0.8, marginLeft: 5 }, kicker: { color: colors.accentBright, fontSize: 11, fontWeight: '700', letterSpacing: 1.1 }, title: { color: colors.surface, fontSize: 27, lineHeight: 34, fontWeight: '700', marginTop: 3 }, subtitle: { color: '#E7EEFF', fontSize: 13, lineHeight: 19, marginTop: 4 },
-  topActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }, syncLabel: { color: '#E7EEFF', fontSize: 11 }, syncButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1.5, borderColor: colors.surface, borderRadius: 9, backgroundColor: colors.surface }, syncButtonText: { color: colors.blueDeep, fontSize: 12, fontWeight: '600' }, backButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1.5, borderColor: colors.surface, borderRadius: 9, backgroundColor: colors.surface }, backText: { color: colors.inkSoft, fontSize: 12, fontWeight: '600' },
-  columns: { flexDirection: 'column', gap: 14 }, columnsWide: { flexDirection: 'row', alignItems: 'flex-start' }, calendarPanel: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.line, borderRadius: 14, padding: 16, ...shadows.card }, calendarPanelWide: { flex: 1.08, minWidth: 0 }, calendarPanelCompact: { paddingHorizontal: 0 }, agendaPanel: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.line, borderRadius: 14, padding: 16, ...shadows.card }, agendaPanelWide: { flex: 0.92, minWidth: 320 },
-  monthHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15, marginHorizontal: 0, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.blueSoft }, panelKicker: { color: colors.blueDeep, fontSize: 10, fontWeight: '700', letterSpacing: 0.9 }, agendaKicker: { color: colors.accentBright, fontSize: 10, fontWeight: '700', letterSpacing: 0.9 }, monthTitle: { color: colors.ink, fontSize: 20, fontWeight: '600', textTransform: 'capitalize', marginTop: 4 }, monthControls: { flexDirection: 'row', gap: 6 }, monthButton: { minWidth: 44, minHeight: 44, borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, justifyContent: 'center', alignItems: 'center' }, monthButtonText: { color: colors.blueDeep, fontSize: 18 },
+  headerControlGroup: { alignItems: 'flex-end', gap: 7, maxWidth: '100%' }, topActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }, syncLabel: { color: colors.muted, fontSize: 12 }, syncButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1.5, borderColor: colors.blueDeep, borderRadius: 11, backgroundColor: colors.blueDeep }, syncButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' }, backButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1.5, borderColor: colors.line, borderRadius: 11, backgroundColor: colors.surface }, backText: { color: colors.blueDeep, fontSize: 12, fontWeight: '700' },
+  columns: { flexDirection: 'column', gap: 14 }, columnsWide: { flexDirection: 'row', alignItems: 'flex-start' }, calendarPanel: { borderWidth: 2, borderRadius: 14, padding: 16, ...shadows.card, ...liquidGlassSurface }, calendarPanelWide: { flex: 1.08, minWidth: 0 }, calendarPanelCompact: { paddingHorizontal: 0 }, agendaPanel: { borderWidth: 2, borderRadius: 14, padding: 16, ...shadows.card, ...liquidGlassSurface }, agendaPanelWide: { flex: 0.92, minWidth: 320 },
+  monthHeaderSection: { marginBottom: 15 }, monthHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginHorizontal: 0, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.blueSoft }, monthHeaderSmallPhone: { flexWrap: 'wrap', rowGap: 4, paddingHorizontal: 8 }, panelKicker: { color: colors.blueDeep, fontSize: 10, fontWeight: '700', letterSpacing: 0.9 }, agendaKicker: { color: colors.accentBright, fontSize: 10, fontWeight: '700', letterSpacing: 0.9 }, monthTitleTrigger: { minHeight: 36, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8 }, monthTitle: { color: colors.ink, fontSize: 20, fontWeight: '600', textTransform: 'capitalize', marginTop: 4 }, monthTitleSmallPhone: { fontSize: 17 }, monthTitleChevron: { color: colors.blueDeep, fontSize: 14, fontWeight: '700', marginTop: 4 }, monthTitleChevronOpen: { transform: [{ rotate: '180deg' }] }, monthControls: { flexDirection: 'row', gap: 6 }, monthButton: { minWidth: 44, minHeight: 44, borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, justifyContent: 'center', alignItems: 'center' }, monthButtonText: { color: colors.blueDeep, fontSize: 18 },
+  monthPickerPanel: { marginTop: 8, padding: 12, borderWidth: 1.5, borderRadius: 12, ...shadows.card, ...liquidGlassSurface }, pickerYearHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }, pickerYearArrow: { width: 40, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface }, pickerYearLabel: { flex: 1, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 9, backgroundColor: colors.blueSoft }, pickerYearText: { color: colors.blueDeep, fontSize: 13, fontWeight: '700' }, pickerYearChevron: { color: colors.blueDeep, fontSize: 11, fontWeight: '700' }, monthOptions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }, monthOption: { width: '31.5%', minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, marginBottom: 6, borderWidth: 1, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface }, monthOptionSelected: { borderColor: colors.blue, backgroundColor: colors.blueDeep }, monthOptionText: { color: colors.inkSoft, fontSize: 11, fontWeight: '500', textTransform: 'capitalize', textAlign: 'center' }, monthOptionTextSelected: { color: colors.surface, fontWeight: '700' }, yearOptions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }, yearOption: { width: '23%', minHeight: 42, alignItems: 'center', justifyContent: 'center', marginBottom: 6, borderWidth: 1, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface }, yearOptionSelected: { borderColor: colors.blue, backgroundColor: colors.blueDeep },
   weekRow: { flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.line, paddingBottom: 8 }, weekDay: { flex: 1, color: colors.muted, fontSize: 10, fontWeight: '600', textAlign: 'center' }, dayGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 5 }, dayCellBlank: { flexBasis: `${100 / 7}%`, minHeight: 49 }, dayCell: { flexBasis: `${100 / 7}%`, minHeight: 49, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent', paddingVertical: 4 }, dayCellSelected: { backgroundColor: colors.blueSoft, borderColor: colors.blue, borderRadius: 9 }, dayCellToday: { borderColor: colors.accent }, dayNumber: { color: colors.inkSoft, fontSize: 12, fontWeight: '500' }, dayNumberSelected: { color: colors.blueDeep, fontWeight: '600' }, dayNumberToday: { color: colors.accent, fontWeight: '600' }, dayMarkers: { minHeight: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, marginTop: 2 }, dayMarker: { width: 5, height: 5, borderRadius: 3 }, moreMarker: { color: colors.muted, fontSize: 8 },
   legend: { borderTopWidth: 1, borderColor: colors.line, marginTop: 9, paddingTop: 11, flexDirection: 'row', flexWrap: 'wrap', gap: 12 }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 7, height: 7, borderRadius: 4 }, legendText: { color: colors.muted, fontSize: 10 },
-  agendaHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: 12, marginBottom: 5, backgroundColor: colors.blueDeep, borderLeftWidth: 4, borderLeftColor: colors.accentBright, borderRadius: 10 }, agendaDate: { color: colors.surface, fontSize: 18, fontWeight: '700', marginTop: 4 }, todayBadge: { backgroundColor: colors.accentBright, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 }, todayBadgeText: { color: colors.blueDeep, fontSize: 9, fontWeight: '600', letterSpacing: 0.6 },
-  emptyAgenda: { minHeight: 110, justifyContent: 'center', alignItems: 'flex-start', paddingVertical: 15 }, emptyLine: { width: 35, height: 3, backgroundColor: colors.blue, marginBottom: 11 }, emptyTitle: { color: colors.inkSoft, fontSize: 14, fontWeight: '500' }, emptyText: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 4 }, eventList: { gap: 8, paddingTop: 10, paddingBottom: 12 }, eventRow: { borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 4, borderRadius: 10, backgroundColor: colors.surface, paddingHorizontal: 12, paddingVertical: 12, ...shadows.card }, eventTopline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, eventType: { paddingHorizontal: 7, paddingVertical: 4 }, eventTypeText: { fontSize: 9, fontWeight: '600', letterSpacing: 0.5 }, eventStatus: { color: colors.muted, fontSize: 8, fontWeight: '600', letterSpacing: 0.5 }, eventTitle: { color: colors.inkSoft, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 7 }, eventDetail: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }, openDraftText: { color: colors.blueDeep, fontSize: 10, fontWeight: '500', marginTop: 7 }, deletePlan: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', paddingRight: 8, marginTop: 3 }, deletePlanText: { color: colors.danger, fontSize: 10, fontWeight: '500' },
-  planForm: { borderTopWidth: 2, borderColor: colors.blueLine, paddingTop: 13, marginTop: 5 }, formHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }, formTitle: { color: colors.ink, fontSize: 15, fontWeight: '500' }, formHint: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 2 }, formDate: { color: colors.blueDeep, fontSize: 10, fontWeight: '500' }, formLabel: { color: colors.inkSoft, fontSize: 11, fontWeight: '500', marginBottom: 5 }, typeOptions: { flexDirection: 'row', gap: 6, marginBottom: 12 }, typeOption: { minHeight: 44, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderWidth: 1.5, borderColor: colors.line, paddingHorizontal: 4 }, typeDot: { width: 6, height: 6, borderRadius: 4 }, typeOptionText: { color: colors.muted, fontSize: 9, fontWeight: '600', letterSpacing: 0.25 }, noteInput: { minHeight: 76, borderWidth: 1.5, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 9, color: colors.inkSoft, backgroundColor: colors.surface, fontSize: 12, marginBottom: 10 }, locationHint: { color: colors.muted, fontSize: 10, lineHeight: 14, marginBottom: 9 }, destinationFields: { flexDirection: 'row', gap: 8, marginBottom: 7 }, destinationField: { flex: 1, minWidth: 0 }, input: { minHeight: 44, borderWidth: 1.5, borderColor: colors.line, paddingHorizontal: 9, color: colors.inkSoft, fontSize: 11 }, inputDisabled: { backgroundColor: colors.surfaceMuted, color: colors.mutedSoft }, feedback: { color: colors.success, fontSize: 11, lineHeight: 15, marginTop: 4, marginBottom: 8 }, feedbackError: { color: colors.danger }, submitButton: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 16, borderRadius: 10, marginTop: 5, ...shadows.card }, submitButtonDisabled: { opacity: 0.5 }, submitButtonText: { color: colors.surface, fontSize: 12, fontWeight: '500', textAlign: 'center' }, upcomingHint: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 7 },
+  agendaHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: 12, marginBottom: 5, backgroundColor: colors.blueDeep, borderLeftWidth: 4, borderLeftColor: colors.accentBright, borderRadius: 10 }, agendaHeaderSmallPhone: { flexWrap: 'wrap', alignItems: 'flex-start', padding: 10 }, agendaDate: { color: colors.surface, fontSize: 18, fontWeight: '700', marginTop: 4 }, todayBadge: { backgroundColor: colors.accentBright, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 }, todayBadgeText: { color: colors.blueDeep, fontSize: 9, fontWeight: '600', letterSpacing: 0.6 },
+  emptyAgenda: { minHeight: 110, justifyContent: 'center', alignItems: 'flex-start', paddingVertical: 15 }, emptyLine: { width: 35, height: 3, backgroundColor: colors.blue, marginBottom: 11 }, emptyTitle: { color: colors.inkSoft, fontSize: 14, fontWeight: '500' }, emptyText: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 4 }, eventList: { gap: 8, paddingTop: 10, paddingBottom: 12 }, eventRow: { borderWidth: 1.5, borderLeftWidth: 4, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, ...shadows.card, ...liquidGlassSurface }, eventTopline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, eventType: { paddingHorizontal: 7, paddingVertical: 4 }, eventTypeText: { fontSize: 9, fontWeight: '600', letterSpacing: 0.5 }, eventStatus: { color: colors.muted, fontSize: 8, fontWeight: '600', letterSpacing: 0.5 }, eventTitle: { color: colors.inkSoft, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 7 }, eventDetail: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }, openDraftText: { color: colors.blueDeep, fontSize: 10, fontWeight: '500', marginTop: 7 }, deletePlan: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', paddingRight: 8, marginTop: 3 }, deletePlanText: { color: colors.danger, fontSize: 10, fontWeight: '500' },
+  planForm: { borderTopWidth: 2, borderColor: colors.blueLine, paddingTop: 13, marginTop: 5 }, formHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }, formHeadingSmallPhone: { flexWrap: 'wrap', alignItems: 'flex-start', rowGap: 4 }, formHeadingCopy: { flex: 1, minWidth: 0 }, formTitle: { color: colors.ink, fontSize: 15, fontWeight: '500' }, formHint: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 2 }, formDate: { color: colors.blueDeep, fontSize: 10, fontWeight: '500' }, formLabel: { color: colors.inkSoft, fontSize: 11, fontWeight: '500', marginBottom: 5 }, typeOptions: { flexDirection: 'row', gap: 6, marginBottom: 12 }, typeOption: { minHeight: 44, flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderWidth: 1.5, borderColor: colors.line, paddingHorizontal: 4 }, typeDot: { width: 6, height: 6, borderRadius: 4 }, typeOptionText: { color: colors.muted, fontSize: 9, fontWeight: '600', letterSpacing: 0.25 }, noteInput: { minHeight: 76, borderWidth: 1.5, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 9, color: colors.inkSoft, backgroundColor: colors.surface, fontSize: 12, marginBottom: 10 }, locationHint: { color: colors.muted, fontSize: 10, lineHeight: 14, marginBottom: 9 }, destinationFields: { flexDirection: 'row', gap: 8, marginBottom: 7 }, destinationFieldsSmallPhone: { flexDirection: 'column' }, destinationField: { flex: 1, minWidth: 0 }, input: { minHeight: 44, borderWidth: 1.5, borderColor: colors.line, paddingHorizontal: 9, color: colors.inkSoft, fontSize: 11 }, inputDisabled: { backgroundColor: colors.surfaceMuted, color: colors.mutedSoft }, feedback: { color: colors.success, fontSize: 11, lineHeight: 15, marginTop: 4, marginBottom: 8 }, feedbackError: { color: colors.danger }, submitButton: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 16, borderRadius: 10, marginTop: 5, ...shadows.button }, submitButtonDisabled: { opacity: 0.5 }, submitButtonText: { color: colors.surface, fontSize: 12, fontWeight: '500', textAlign: 'center' }, upcomingHint: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 7 },
+
+  calendarPanelWeb: { borderWidth: 1, borderRadius: 16, padding: 20, ...liquidGlassSurface },
+  agendaPanelWeb: { borderWidth: 1, borderRadius: 16, padding: 20, ...liquidGlassSurface },
+  agendaHeaderWeb: { backgroundColor: colors.surfaceTint, borderWidth: 1, borderColor: colors.blueLine, borderLeftWidth: 3, borderLeftColor: colors.blue, borderRadius: 11 },
+  agendaTextWeb: { color: colors.ink },
+  eventRowWeb: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.94)', borderRadius: 12, padding: 14, backgroundColor: 'rgba(255,255,255,0.70)', backdropFilter: 'blur(10px)', boxShadow: '0 7px 17px rgba(30,58,100,0.06), inset 0 1px 0 rgba(255,255,255,0.94)' },
+
 });
 

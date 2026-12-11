@@ -1,7 +1,15 @@
-import { createElement, useState, type ChangeEvent, type CSSProperties } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { InteractivePressable as Pressable } from './interactive-pressable';
+import { useEffect, useRef, useState } from 'react';
+import { Modal, ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { AppText } from './app-text';
-import { colors, shadows } from '../lib/theme';
+import { colors, glassSurface, shadows } from '../lib/theme';
+
+const PICKER_HEIGHT = 180;
+const PICKER_ROW_HEIGHT = 36;
+const PICKER_CYCLES = 5;
+const PICKER_CENTER_CYCLE = Math.floor(PICKER_CYCLES / 2);
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const MINUTES = Array.from({ length: 60 }, (_, minute) => minute);
 
 type TimePickerFieldProps = {
   value: string;
@@ -9,24 +17,13 @@ type TimePickerFieldProps = {
   accessibilityLabel: string;
 };
 
-function parseTime(value: string) {
-  const match = value.trim().match(/^(\d{1,2})[.:](\d{2})$/);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  return hours <= 23 && minutes <= 59 ? { hours, minutes } : null;
-}
-
 function pickerTime(value: string) {
-  const selectedTime = parseTime(value);
-  const date = new Date();
-  date.setHours(selectedTime?.hours ?? date.getHours(), selectedTime?.minutes ?? date.getMinutes(), 0, 0);
-  return { hours: date.getHours(), minutes: date.getMinutes() };
-}
-
-function browserTime(value: string) {
-  const time = parseTime(value);
-  return time ? `${String(time.hours).padStart(2, '0')}:${String(time.minutes).padStart(2, '0')}` : '';
+  const match = value.trim().match(/^(\d{1,2})[.:](\d{2})$/);
+  const hours = Number(match?.[1]);
+  const minutes = Number(match?.[2]);
+  return match && hours <= 23 && minutes <= 59
+    ? { hours, minutes }
+    : { hours: new Date().getHours(), minutes: new Date().getMinutes() };
 }
 
 function ClockMark() {
@@ -37,6 +34,8 @@ function ClockMark() {
 }
 
 export function TimePickerField({ value, onChangeText, accessibilityLabel }: TimePickerFieldProps) {
+  const { width } = useWindowDimensions();
+  const smallPhone = width < 360;
   const [open, setOpen] = useState(false);
   const [pendingTime, setPendingTime] = useState(() => pickerTime(value));
 
@@ -44,34 +43,6 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
     setPendingTime(pickerTime(value));
     setOpen(true);
   };
-
-  if (Platform.OS === 'web') {
-    const inputStyle: CSSProperties = {
-      boxSizing: 'border-box',
-      width: '100%',
-      minWidth: 0,
-      minHeight: 48,
-      border: `1px solid ${colors.line}`,
-      borderRadius: 9,
-      padding: '9px 12px',
-      color: value ? colors.inkSoft : colors.mutedSoft,
-      backgroundColor: colors.surface,
-      fontFamily: 'InterVariable, sans-serif',
-      fontSize: 14,
-    };
-
-    return createElement('input', {
-      type: 'time',
-      step: 60,
-      value: browserTime(value),
-      'aria-label': accessibilityLabel,
-      onChange: (event: ChangeEvent<HTMLInputElement>) => {
-        const selected = event.currentTarget.value;
-        onChangeText(selected ? selected.replace(':', '.') : '');
-      },
-      style: inputStyle,
-    });
-  }
 
   return <>
     <Pressable
@@ -94,27 +65,27 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
       onRequestClose={() => setOpen(false)}
       statusBarTranslucent
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, smallPhone && styles.overlaySmallPhone]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Tutup pemilih waktu"
           onPress={() => setOpen(false)}
           style={StyleSheet.absoluteFill}
         />
-        <View style={styles.dialog} accessibilityViewIsModal>
-          <AppText accessibilityRole="header" style={styles.dialogTitle}>Pilih waktu</AppText>
+        <View style={[styles.dialog, smallPhone && styles.dialogSmallPhone]} accessibilityViewIsModal>
+          <AppText accessibilityRole="header" style={[styles.dialogTitle, smallPhone && styles.dialogTitleSmallPhone]}>Pilih waktu</AppText>
           <AppText style={styles.selectedTime}>{String(pendingTime.hours).padStart(2, '0')}.{String(pendingTime.minutes).padStart(2, '0')}</AppText>
-          <View style={styles.numberPickers}>
+          <View style={[styles.numberPickers, smallPhone && styles.numberPickersSmallPhone]}>
             <NumberColumn
               label="Jam"
-              values={Array.from({ length: 24 }, (_, hour) => hour)}
+              values={HOURS}
               value={pendingTime.hours}
               format={(hour) => String(hour).padStart(2, '0')}
               onSelect={(hours) => setPendingTime((current) => ({ ...current, hours }))}
             />
             <NumberColumn
               label="Menit"
-              values={Array.from({ length: 60 }, (_, minute) => minute)}
+              values={MINUTES}
               value={pendingTime.minutes}
               format={(minute) => String(minute).padStart(2, '0')}
               onSelect={(minutes) => setPendingTime((current) => ({ ...current, minutes }))}
@@ -154,23 +125,95 @@ type NumberColumnProps = {
 };
 
 function NumberColumn({ label, values, value, format, onSelect }: NumberColumnProps) {
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
+  const positioned = useRef(false);
+  const recenterDirection = useRef<'top' | 'bottom' | null>(null);
+  const lastSelected = useRef(value);
+  const cycleHeight = values.length * PICKER_ROW_HEIGHT;
+  const initialIndex = PICKER_CENTER_CYCLE * values.length + value;
+
+  useEffect(() => {
+    lastSelected.current = value;
+  }, [value]);
+
+  const onWheelScroll = (offset: number) => {
+    let index = Math.round(offset / PICKER_ROW_HEIGHT);
+    if (index < values.length) {
+      if (recenterDirection.current !== 'top') {
+        recenterDirection.current = 'top';
+        scrollRef.current?.scrollTo({ y: offset + cycleHeight * 2, animated: false });
+      }
+      index += values.length * 2;
+    } else if (index >= values.length * (PICKER_CYCLES - 1)) {
+      if (recenterDirection.current !== 'bottom') {
+        recenterDirection.current = 'bottom';
+        scrollRef.current?.scrollTo({ y: Math.max(0, offset - cycleHeight * 2), animated: false });
+      }
+      index -= values.length * 2;
+    } else {
+      recenterDirection.current = null;
+    }
+    const selected = values[((index % values.length) + values.length) % values.length];
+    if (selected !== lastSelected.current) {
+      lastSelected.current = selected;
+      onSelect(selected);
+    }
+  };
+
   return <View style={styles.numberColumn}>
     <AppText style={styles.columnLabel}>{label}</AppText>
-    <ScrollView style={styles.numberList} contentContainerStyle={styles.numberGrid} showsVerticalScrollIndicator>
-      {values.map((item) => {
-        const selected = item === value;
-        return <Pressable
-          key={item}
-          accessibilityRole="button"
-          accessibilityLabel={`${format(item)} ${label.toLowerCase()}`}
-          accessibilityState={{ selected }}
-          onPress={() => onSelect(item)}
-          style={[styles.numberOption, selected && styles.numberOptionSelected]}
-        >
-          <AppText style={[styles.numberText, selected && styles.numberTextSelected]}>{format(item)}</AppText>
-        </Pressable>;
-      })}
-    </ScrollView>
+    <View style={styles.wheelFrame}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.numberList}
+        contentContainerStyle={styles.wheelContent}
+        showsVerticalScrollIndicator={false}
+        overScrollMode="never"
+        nestedScrollEnabled
+        snapToInterval={PICKER_ROW_HEIGHT}
+        decelerationRate="fast"
+        scrollEventThrottle={16}
+        onContentSizeChange={() => {
+          if (!positioned.current && scrollRef.current) {
+            positioned.current = true;
+            scrollRef.current.scrollTo({ y: initialIndex * PICKER_ROW_HEIGHT, animated: false });
+          }
+        }}
+        onScroll={(event) => onWheelScroll(event.nativeEvent.contentOffset.y)}
+      >
+        {Array.from({ length: values.length * PICKER_CYCLES }, (_, index) => {
+          const item = values[index % values.length];
+          const selected = item === value;
+          return <Pressable
+            key={`${index}-${item}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${format(item)} ${label.toLowerCase()}`}
+            accessibilityState={{ selected }}
+            onPress={() => {
+              lastSelected.current = item;
+              onSelect(item);
+              scrollRef.current?.scrollTo({ y: index * PICKER_ROW_HEIGHT, animated: false });
+            }}
+            style={styles.wheelOption}
+          >
+            <AppText style={[styles.numberText, selected && styles.numberTextSelected]}>{format(item)}</AppText>
+          </Pressable>;
+        })}
+      </ScrollView>
+      <View pointerEvents="none" style={styles.wheelSelectedBand} />
+      <View pointerEvents="none" style={styles.wheelFadeTop}>
+        <View style={styles.fadeStrong} />
+        <View style={styles.fadeMedium} />
+        <View style={styles.fadeLight} />
+        <View style={styles.fadeSoft} />
+      </View>
+      <View pointerEvents="none" style={styles.wheelFadeBottom}>
+        <View style={styles.fadeSoft} />
+        <View style={styles.fadeLight} />
+        <View style={styles.fadeMedium} />
+        <View style={styles.fadeStrong} />
+      </View>
+    </View>
   </View>;
 }
 
@@ -183,18 +226,29 @@ const styles = StyleSheet.create({
   clockHandVertical: { position: 'absolute', top: 3, width: 1.5, height: 5, backgroundColor: colors.blueDeep },
   clockHandHorizontal: { position: 'absolute', top: 7, left: 8, width: 5, height: 1.5, backgroundColor: colors.accent },
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, backgroundColor: 'rgba(0, 30, 43, 0.42)' },
-  dialog: { width: '100%', maxWidth: 380, padding: 18, borderWidth: 2, borderColor: colors.line, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 15, backgroundColor: colors.surface, ...shadows.raised },
+  overlaySmallPhone: { paddingHorizontal: 10 },
+  dialog: { width: '100%', maxWidth: 380, padding: 18, borderWidth: 2, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 15, ...shadows.raised, ...glassSurface },
+  dialogSmallPhone: { padding: 13, borderRadius: 13 },
   dialogTitle: { color: colors.ink, fontSize: 20, fontWeight: '500' },
+  dialogTitleSmallPhone: { fontSize: 18 },
   selectedTime: { marginTop: 5, color: colors.blueDeep, fontSize: 26, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  numberPickers: { flexDirection: 'row', gap: 12, height: 300, marginTop: 14 },
+  numberPickers: { flexDirection: 'row', gap: 12, height: 206, marginTop: 14 },
+  numberPickersSmallPhone: { gap: 8, marginTop: 10 },
   numberColumn: { flex: 1, minWidth: 0 },
   columnLabel: { marginBottom: 6, color: colors.muted, fontSize: 12, fontWeight: '600' },
-  numberList: { flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 10 },
-  numberGrid: { flexDirection: 'row', flexWrap: 'wrap', padding: 5 },
-  numberOption: { width: '25%', minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 7 },
-  numberOptionSelected: { backgroundColor: colors.blueDeep },
+  wheelFrame: { height: PICKER_HEIGHT, position: 'relative', overflow: 'hidden', borderWidth: 1, borderColor: colors.line, borderRadius: 10, backgroundColor: colors.surface },
+  numberList: { height: PICKER_HEIGHT },
+  wheelContent: { paddingVertical: (PICKER_HEIGHT - PICKER_ROW_HEIGHT) / 2 },
+  wheelOption: { height: PICKER_ROW_HEIGHT, alignItems: 'center', justifyContent: 'center' },
+  wheelSelectedBand: { position: 'absolute', top: (PICKER_HEIGHT - PICKER_ROW_HEIGHT) / 2, left: 0, right: 0, height: PICKER_ROW_HEIGHT, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.blueLine, backgroundColor: 'rgba(37, 99, 235, 0.06)' },
+  wheelFadeTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 40 },
+  wheelFadeBottom: { position: 'absolute', right: 0, bottom: 0, left: 0, height: 40 },
+  fadeStrong: { height: 10, backgroundColor: 'rgba(255, 255, 255, 0.9)' },
+  fadeMedium: { height: 10, backgroundColor: 'rgba(255, 255, 255, 0.7)' },
+  fadeLight: { height: 10, backgroundColor: 'rgba(255, 255, 255, 0.4)' },
+  fadeSoft: { height: 10, backgroundColor: 'rgba(255, 255, 255, 0.16)' },
   numberText: { color: colors.inkSoft, fontSize: 14, fontVariant: ['tabular-nums'] },
-  numberTextSelected: { color: colors.surface, fontWeight: '600' },
+  numberTextSelected: { color: colors.blueDeep, fontWeight: '700' },
   dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 },
   cancelButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1, borderColor: colors.line, borderRadius: 9 },
   actionPressed: { backgroundColor: colors.blueSoft, borderColor: colors.blue },

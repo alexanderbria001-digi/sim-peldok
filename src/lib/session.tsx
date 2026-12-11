@@ -53,14 +53,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
 
   const adoptUser = useCallback(async (nextUser: SessionUser | null) => {
-    setUser(nextUser);
     if (nextUser) {
       await claimUnownedDrafts(database, nextUser.id);
       await cacheSessionUser(database, nextUser);
       setOffline(false);
+      setUser(nextUser);
     } else {
-      await clearCachedSessionUser(database);
+      setUser(null);
       setOffline(false);
+      try {
+        await clearCachedSessionUser(database);
+      } catch (error) {
+        console.warn('Gagal membersihkan cache sesi lokal setelah keluar.', error);
+      }
     }
   }, [database]);
 
@@ -109,14 +114,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         .catch(async (error) => {
           const code = String((error as { code?: string })?.code ?? '');
           if (code === 'auth/email_not_verified' || code === 'auth/account-inactive' || code === 'permission-denied') {
-            await clearCachedSessionUser(database);
-            setUser(null);
-            setOffline(false);
+            await adoptUser(null);
           } else {
             const cached = await getCachedSessionUser(database);
             setUser(cached);
             setOffline(true);
           }
+        })
+        .catch((error) => {
+          setUser(null);
+          setOffline(true);
+          console.warn('Gagal memulihkan sesi SIMPEL-DOK.', error);
         })
         .finally(() => setReady(true));
     });
@@ -173,8 +181,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await signOut(auth);
-    await adoptUser(null);
-  }, [adoptUser]);
+  }, []);
 
   const verifyEmail = useCallback(async (oobCode: string) => {
     if (!oobCode) throw new Error('Kode verifikasi tidak ditemukan pada tautan.');

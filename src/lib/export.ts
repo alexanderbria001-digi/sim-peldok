@@ -5,7 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx-js-style';
 import { saveAndroidExport } from './android-downloads';
 import { documentationPhotoPages } from './documentation';
-import { createReportWorkbookLayout, groupActivitiesByDate, outputFilename, reportHtml, type ReportDraft } from './report';
+import { createReportWorkbookLayout, getPdfOrientation, groupActivitiesByDate, outputFilename, reportHtml, type ReportDraft, type ReportWorkbookLayout } from './report';
 
 export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'shared' | 'saved'> {
   if (Platform.OS === 'web') {
@@ -16,7 +16,8 @@ export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'sh
   const photoPages = documentationPhotoPages(report);
   const filename = outputFilename(report, 'pdf');
   const needsBase64 = Platform.OS === 'android' || photoPages.length > 0;
-  const file = await renderNativeReportPdf(report, needsBase64);
+  const layout = createReportWorkbookLayout(report);
+  const file = await renderNativeReportPdf(report, layout, needsBase64);
   let sharedUri = file.uri;
 
   if (needsBase64) {
@@ -45,31 +46,61 @@ export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'sh
   return 'saved';
 }
 
-async function renderNativeReportPdf(report: ReportDraft, base64: boolean): Promise<Print.FilePrintResult> {
+async function renderNativeReportPdf(report: ReportDraft, layout: ReportWorkbookLayout, base64: boolean): Promise<Print.FilePrintResult> {
+  const orientation = getPdfOrientation(report);
+  const pageSize = orientation === 'landscape' ? { width: 842, height: 595 } : { width: 595, height: 842 };
   const printReport = (options: Parameters<typeof reportHtml>[1], includeBase64: boolean) => Print.printToFileAsync({
-    html: reportHtml(report, options),
-    width: 842,
-    height: 595,
+    html: reportHtml(report, options, layout),
+    ...pageSize,
     base64: includeBase64,
   });
-  const original = await printReport({}, base64);
+  let activitySpansPages = false;
+  let throughActivityPageCount: number | undefined;
+  try {
+    const activityOnly = await printReport({ activityOnly: true }, false);
+    activitySpansPages = activityOnly.numberOfPages > 1;
+    await discardTemporaryPdf(activityOnly.uri);
+    if (!activitySpansPages) {
+      const throughActivity = await printReport({ throughActivityOnly: true }, false);
+      throughActivityPageCount = throughActivity.numberOfPages;
+      await discardTemporaryPdf(throughActivity.uri);
+    }
+  } catch {
+    // If the layout probe is unavailable, preserve the standard table pagination.
+  }
+  const signatureOptions = { forceSignaturePageBreak: activitySpansPages };
+  const original = await printReport(signatureOptions, base64);
   if (original.numberOfPages <= 1) return original;
 
-  try {
-    const withoutSignature = await printReport({ includeSignature: false }, false);
-    await discardTemporaryPdf(withoutSignature.uri);
-    if (withoutSignature.numberOfPages !== 1) return original;
+  if (orientation !== 'landscape' || activitySpansPages) return original;
+  if (throughActivityPageCount === undefined || original.numberOfPages <= throughActivityPageCount) return original;
 
-    for (let scale = 0.95; scale >= 0.7; scale = Number((scale - 0.05).toFixed(2))) {
-      const candidate = await printReport({ scale }, base64);
-      if (candidate.numberOfPages === 1) {
-        await discardTemporaryPdf(original.uri);
-        return candidate;
+  const candidates = [0.95, 0.9, 0.85, 0.8, 0.75, 0.7];
+  let low = 0;
+  let high = candidates.length - 1;
+  let best: Print.FilePrintResult | null = null;
+  try {
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const candidateScale = candidates[middle];
+      const candidate = await printReport({ ...signatureOptions, scale: candidateScale }, base64);
+      if (candidate.numberOfPages <= throughActivityPageCount) {
+        if (best) await discardTemporaryPdf(best.uri);
+        best = candidate;
+        high = middle - 1;
+      } else {
+        await discardTemporaryPdf(candidate.uri);
+        low = middle + 1;
       }
-      await discardTemporaryPdf(candidate.uri);
     }
   } catch {
     // The report can still be exported at its original scale.
+    if (best) await discardTemporaryPdf(best.uri);
+    best = null;
+  }
+  if (best) {
+    await discardTemporaryPdf(original.uri);
+    return best;
   }
   return original;
 }

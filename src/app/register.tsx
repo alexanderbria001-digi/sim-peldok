@@ -1,13 +1,16 @@
+import { InteractivePressable as Pressable } from '../components/interactive-pressable';
 import { colors } from '../lib/theme';
 import { useState } from 'react';
 import { Link } from 'expo-router';
-import { Pressable, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { AuthButton, AuthField, AuthFrame, AuthMessage } from '../components/auth';
+import { useToast } from '../components/toast';
 import { firebaseErrorMessage, useSession } from '../lib/session';
 
 export default function RegisterScreen() {
   const { register } = useSession();
+  const showToast = useToast();
   const [fields, setFields] = useState({ username: '', email: '', name: '', nip: '', position: '', password: '' });
   const [message, setMessage] = useState(''); const [messageKind, setMessageKind] = useState<'error' | 'success'>('error'); const [busy, setBusy] = useState(false);
   const update = (key: keyof typeof fields, value: string) => { setFields((current) => ({ ...current, [key]: value })); setMessage(''); };
@@ -20,7 +23,9 @@ export default function RegisterScreen() {
     const missing = requiredFields.filter(([key]) => !fields[key].trim()).map(([, label]) => label);
     if (missing.length) {
       setMessageKind('error');
-      setMessage(`Semua isian wajib diisi. Lengkapi: ${missing.join(', ')}.`);
+      const message = `Semua isian wajib diisi. Lengkapi: ${missing.join(', ')}.`;
+      setMessage(message);
+      showToast(message, 'error');
       return;
     }
     setBusy(true);
@@ -28,7 +33,8 @@ export default function RegisterScreen() {
       const result = await register(fields);
       setMessageKind('success');
       setMessage(result.message);
-    } catch (reason) { setMessageKind('error'); setMessage(firebaseErrorMessage(reason)); }
+      showToast('Pendaftaran berhasil. Verifikasi email sebelum masuk.');
+    } catch (reason) { const message = firebaseErrorMessage(reason); setMessageKind('error'); setMessage(message); showToast(message, 'error'); }
     finally { setBusy(false); }
   };
   return <AuthFrame eyebrow="PENDAFTARAN PEGAWAI" title="Buat akun SIMPEL-DOK" description="Semua kolom wajib diisi. Isi - pada NIP jika tidak tersedia. Email perlu diverifikasi dan akun menunggu aktivasi admin kantor.">

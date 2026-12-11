@@ -375,7 +375,7 @@ export async function pushCloudDraft(report: ReportDraft, ownerId: string, baseV
 }
 
 function changedFields(before: ReportDraft | undefined, after: ReportDraft) {
-  const keys: (keyof ReportDraft)[] = ['identityMode', 'employeeName', 'nip', 'position', 'taskNumber', 'purpose', 'village', 'villageType', 'district', 'tripStart', 'tripEnd', 'titleYear', 'reportDate', 'place', 'activities', 'documentationPhoto', 'documentationPhotos'];
+  const keys: (keyof ReportDraft)[] = ['identityMode', 'employeeName', 'nip', 'position', 'taskNumber', 'activityType', 'purpose', 'village', 'villageType', 'district', 'purposeStart', 'purposeEnd', 'tripStart', 'tripEnd', 'titleYear', 'reportDate', 'place', 'activities', 'documentationPhoto', 'documentationPhotos', 'pdfOrientation'];
   return keys.filter((key) => JSON.stringify(before?.[key]) !== JSON.stringify(after[key]));
 }
 
@@ -440,6 +440,35 @@ export async function resolveCloudConflict(conflict: LocalConflict, actor: Sessi
     return { kind: 'resolved' as const, draft: updated };
   });
   return { kind: result.kind, draft: asRemoteDraft(conflict.draftId, result.draft) };
+}
+
+export async function clearCloudConflict(conflict: LocalConflict, actor: SessionUser) {
+  if (actor.role !== 'admin') throw new Error('Akses admin diperlukan untuk menandai konflik selesai.');
+  assertConfigured();
+  const draftRef = doc(db, 'drafts', conflict.draftId);
+  const conflictRef = doc(db, 'draftConflicts', conflict.conflictId);
+  const openRef = doc(db, 'openDraftConflicts', conflict.draftId);
+  const auditRef = newAuditRef();
+  const now = timestamp();
+  const result = await runTransaction(db, async (transaction) => {
+    const [draftSnapshot, conflictSnapshot, openSnapshot] = await Promise.all([
+      transaction.get(draftRef), transaction.get(conflictRef), transaction.get(openRef),
+    ]);
+    if (!draftSnapshot.exists() || !conflictSnapshot.exists()) throw new Error('Konflik sudah tidak tersedia. Sinkronkan ulang.');
+    const draft = draftSnapshot.data() as DraftRecord;
+    if (conflictSnapshot.get('status') !== 'open') throw new Error('Konflik sudah diselesaikan dari perangkat lain.');
+    const openIds = openSnapshot.exists() ? (openSnapshot.get('conflict_ids') as string[] | undefined) ?? [] : [];
+    transaction.update(conflictRef, {
+      status: 'cleared_by_admin', resolved_at: now, resolved_by_user_id: actor.id, resolved_audit_id: auditRef.id,
+    });
+    transaction.set(openRef, {
+      draft_id: conflict.draftId, owner_user_id: draft.owner_user_id,
+      conflict_ids: openIds.filter((id) => id !== conflict.conflictId),
+    });
+    transaction.set(auditRef, auditData(actor, 'draft.conflict_cleared_by_admin', 'draft', conflict.draftId, ['conflict'], now));
+    return draft;
+  });
+  return asRemoteDraft(conflict.draftId, result);
 }
 
 export async function requestDraftRestore(id: string, actor: SessionUser) {

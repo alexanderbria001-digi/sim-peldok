@@ -1,5 +1,6 @@
+import { InteractivePressable as Pressable } from '../components/interactive-pressable';
 import { Link, Redirect, useLocalSearchParams } from 'expo-router';
-import { Pressable, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { AuthFrame, AuthMessage } from '../components/auth';
 import { colors } from '../lib/theme';

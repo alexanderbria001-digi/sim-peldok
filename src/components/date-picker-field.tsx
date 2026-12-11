@@ -1,7 +1,8 @@
+import { InteractivePressable as Pressable } from './interactive-pressable';
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Modal, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { AppText } from './app-text';
-import { colors, shadows } from '../lib/theme';
+import { colors, glassSurface, shadows } from '../lib/theme';
 import { parseDate, toIndonesianDate } from '../lib/report';
 import { calendarDateKey } from '../lib/calendar';
 
@@ -53,6 +54,8 @@ function CalendarMark() {
 }
 
 export function DatePickerField({ value, onChangeText, accessibilityLabel, format = 'report', style, isDateMarked }: DatePickerFieldProps) {
+  const { width } = useWindowDimensions();
+  const smallPhone = width < 360;
   const selectedDate = useMemo(() => parsePickerDate(value, format), [format, value]);
   const [open, setOpen] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState(() => {
@@ -108,18 +111,18 @@ export function DatePickerField({ value, onChangeText, accessibilityLabel, forma
       onRequestClose={() => setOpen(false)}
       statusBarTranslucent
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, smallPhone && styles.overlaySmallPhone]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Tutup kalender"
           onPress={() => setOpen(false)}
           style={StyleSheet.absoluteFill}
         />
-        <View style={styles.dialog} accessibilityViewIsModal>
+        <View style={[styles.dialog, smallPhone && styles.dialogSmallPhone]} accessibilityViewIsModal>
           <View style={styles.dialogHeading}>
             <View>
               <AppText style={styles.dialogKicker}>KALENDER</AppText>
-              <AppText accessibilityRole="header" style={styles.dialogTitle}>Pilih tanggal</AppText>
+              <AppText accessibilityRole="header" style={[styles.dialogTitle, smallPhone && styles.dialogTitleSmallPhone]}>Pilih tanggal</AppText>
             </View>
             <Pressable
               accessibilityRole="button"
@@ -198,10 +201,13 @@ const styles = StyleSheet.create({
   calendarDots: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   calendarDot: { width: 2.5, height: 2.5, borderRadius: 2, backgroundColor: colors.blue },
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, backgroundColor: 'rgba(0, 30, 43, 0.42)' },
-  dialog: { width: '100%', maxWidth: 380, padding: 20, borderWidth: 2, borderColor: colors.line, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 15, backgroundColor: colors.surface, ...shadows.raised },
+  overlaySmallPhone: { paddingHorizontal: 10 },
+  dialog: { width: '100%', maxWidth: 380, padding: 20, borderWidth: 2, borderTopWidth: 4, borderTopColor: colors.blue, borderRadius: 15, ...shadows.raised, ...glassSurface },
+  dialogSmallPhone: { padding: 14, borderRadius: 13 },
   dialogHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   dialogKicker: { color: colors.blueDeep, fontSize: 11, fontWeight: '600', letterSpacing: 0.3 },
   dialogTitle: { color: colors.ink, fontSize: 21, fontWeight: '500', marginTop: 3 },
+  dialogTitleSmallPhone: { fontSize: 19 },
   closeButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: colors.blueSoft },
   closeText: { color: colors.blueDeep, fontSize: 27, lineHeight: 30 },
   monthNavigation: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
