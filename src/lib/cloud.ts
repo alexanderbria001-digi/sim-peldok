@@ -46,7 +46,7 @@ export type PushDraftResult = { kind: 'synced' | 'conflict'; draft: RemoteDraft;
 
 type UserRecord = {
   username: string; email: string; name: string; nip: string; position: string; role: 'employee' | 'admin';
-  email_verified_at: string | null; active: boolean; must_reset_password: boolean; created_at: string; updated_at: string;
+  email_verified_at: string | null; active: boolean; admin_disabled?: boolean; must_reset_password: boolean; created_at: string; updated_at: string;
 };
 type DraftRecord = DocumentData & {
   id: string; owner_user_id: string; data: ReportDraft; version: number; is_complete: boolean; trip_end_date: string | null;
@@ -72,7 +72,7 @@ export function firebaseErrorMessage(error: unknown) {
   if (code === 'auth/weak-password') return 'Kata sandi harus memiliki minimal 12 karakter.';
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') return 'Email atau kata sandi tidak sesuai.';
   if (code === 'auth/email_not_verified') return 'Verifikasi email terlebih dahulu. Tautan verifikasi dapat dikirim ulang dari halaman ini.';
-  if (code === 'auth/account-inactive') return 'Email sudah terverifikasi. Akun menunggu aktivasi admin kantor.';
+  if (code === 'auth/account-inactive') return 'Akun sedang dinonaktifkan admin kantor. Hubungi admin jika Anda memerlukan akses kembali.';
   if (code === 'auth/too-many-requests') return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
   if (code === 'auth/network-request-failed' || code === 'unavailable' || code === 'deadline-exceeded') return 'Koneksi internet belum tersedia. Data lokal tetap tersimpan dan dapat disinkronkan nanti.';
   if (code === 'permission-denied' || code === 'firestore/permission-denied') return 'Akses Firebase ditolak. Periksa aturan Firestore dan status akun.';
@@ -108,8 +108,13 @@ export async function updateEmailVerified(uid: string, verified: boolean) {
   const userRef = doc(db, 'users', uid);
   const snapshot = await getDocFromServer(userRef);
   if (!snapshot.exists()) throw new Error('Profil akun SIMPEL-DOK tidak ditemukan.');
-  if (snapshot.get('email_verified_at')) return;
-  await updateDoc(userRef, { email_verified_at: timestamp(), updated_at: timestamp() });
+  const record = snapshot.data() as UserRecord;
+  if (!record.email_verified_at) {
+    await updateDoc(userRef, { email_verified_at: timestamp(), updated_at: timestamp() });
+  }
+  if (record.role === 'employee' && !record.active && record.admin_disabled !== true) {
+    await updateDoc(userRef, { active: true, updated_at: timestamp() });
+  }
 }
 
 async function createUserProfile(uid: string, input: Omit<UserRegistration, 'password'>, store: Firestore = db) {
@@ -128,7 +133,7 @@ async function createUserProfile(uid: string, input: Omit<UserRegistration, 'pas
   const batch = writeBatch(store);
   batch.set(userRef, {
     username, email, name: input.name.trim(), nip: input.nip.trim() || '-', position: input.position.trim(),
-    role: 'employee', email_verified_at: null, active: false, must_reset_password: false, created_at: now, updated_at: now,
+    role: 'employee', email_verified_at: null, active: true, admin_disabled: false, must_reset_password: false, created_at: now, updated_at: now,
   });
   batch.set(usernameRef, { user_id: uid, username });
   await batch.commit();
@@ -159,6 +164,7 @@ export async function createAdminAccount(input: Omit<UserRegistration, 'password
     const credential = await createUserWithEmailAndPassword(secondary.auth, normalizeEmail(input.email), temporaryPassword);
     createdUid = credential.user.uid;
     await sendEmailVerification(credential.user, actionCodeSettings());
+    await sendPasswordResetEmail(secondary.auth, normalizeEmail(input.email), actionCodeSettings());
     await createUserProfile(createdUid, input, secondary.db);
     await signOut(secondary.auth);
   } catch (error) {
@@ -171,7 +177,7 @@ export async function createAdminAccount(input: Omit<UserRegistration, 'password
   }
   const auditRef = newAuditRef();
   await setDoc(auditRef, auditData(actor, 'account.created_by_admin', 'user', createdUid, ['username', 'email', 'name']));
-  return 'Akun pegawai dibuat. Tautan verifikasi sudah dikirim; admin dapat mengaktifkan akun setelah email diverifikasi.';
+  return 'Akun pegawai dibuat. Email verifikasi dan tautan untuk membuat kata sandi sudah dikirim.';
 }
 
 export async function listAdminUsers(): Promise<AdminUser[]> {
@@ -193,8 +199,8 @@ export async function setAdminUserActive(id: string, active: boolean, actor: Ses
   const auditRef = newAuditRef();
   const now = timestamp();
   const batch = writeBatch(db);
-  batch.update(targetRef, { active, must_reset_password: active ? true : Boolean(target.get('must_reset_password')), updated_at: now, last_audit_id: auditRef.id });
-  batch.set(auditRef, auditData(actor, active ? 'account.activated_by_admin' : 'account.deactivated_by_admin', 'user', id, ['active', ...(active ? ['password'] : [])], now));
+  batch.update(targetRef, { active, admin_disabled: !active, must_reset_password: active ? true : Boolean(target.get('must_reset_password')), updated_at: now, last_audit_id: auditRef.id });
+  batch.set(auditRef, auditData(actor, active ? 'account.activated_by_admin' : 'account.deactivated_by_admin', 'user', id, ['active', 'admin_disabled', ...(active ? ['password'] : [])], now));
   await batch.commit();
   return active ? 'Akun diaktifkan. Tautan untuk membuat kata sandi sudah dikirim ke email pegawai.' : 'Akun dinonaktifkan.';
 }
@@ -208,7 +214,7 @@ export async function adminSendPasswordReset(id: string, actor: SessionUser) {
   const auditRef = newAuditRef();
   const now = timestamp();
   const batch = writeBatch(db);
-  batch.update(targetRef, { must_reset_password: true, updated_at: now, last_audit_id: auditRef.id });
+  batch.update(targetRef, { must_reset_password: true, admin_disabled: !Boolean(target.get('active')), updated_at: now, last_audit_id: auditRef.id });
   batch.set(auditRef, auditData(actor, 'password.reset_started_by_admin', 'user', id, ['password'], now));
   await batch.commit();
   return 'Tautan reset kata sandi dikirim ke email pegawai.';

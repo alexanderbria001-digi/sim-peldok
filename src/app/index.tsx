@@ -1,60 +1,19 @@
 import { InteractivePressable as Pressable } from '../components/interactive-pressable';
 import { colors, glassSurface, liquidGlassSurface, pageBackground, shadows } from '../lib/theme';
-import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Link, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text } from '../components/app-text';
 import { ActionButton, PageHeader } from '../components/ui';
 import { useSQLiteContext } from 'expo-sqlite';
-import { getDrafts, getLocalConflicts, getProfile, getSyncMeta, getSyncMetas, removeDraft, saveDraft } from '../lib/local/sqlite';
+import { getDrafts, getProfile, getSyncMeta, getSyncMetas, removeDraft, saveDraft } from '../lib/local/sqlite';
 import { destinationTypeLabel, duplicateReportDraft, formatDate, isComplete, tripDays, type EmployeeProfile, type ReportDraft } from '../lib/report';
 import { useSession } from '../lib/session';
 import { useWorkspaceFocusEffect, useWorkspaceSync } from '../lib/workspace-sync';
 import { firebaseErrorMessage, hideOwnedDraft } from '../lib/cloud';
 import { useToast } from '../components/toast';
 import { DatePickerField } from '../components/date-picker-field';
-
-const documentTypes = [
-  {
-    code: '01',
-    kind: 'perjadin',
-    shortName: 'Perjadin',
-    tabLabel: 'Perjadin',
-    name: 'Laporan Perjalanan Dinas',
-    available: true,
-    description: 'Susun laporan perjalanan dinas menggunakan format kantor, lalu unduh hasilnya dalam PDF, XLSX, atau Word.',
-  },
-  {
-    code: '02',
-    kind: 'sk',
-    shortName: 'Surat Keputusan',
-    tabLabel: 'SK',
-    name: 'Surat Keputusan (SK)',
-    available: false,
-    description: 'Jenis dokumen ini akan tersedia setelah format dan kebutuhan isian surat keputusan ditetapkan.',
-  },
-  {
-    code: '03',
-    kind: 'st',
-    shortName: 'Surat Tugas',
-    tabLabel: 'ST',
-    name: 'Surat Tugas (ST)',
-    available: false,
-    description: 'Jenis dokumen ini akan tersedia setelah format dan kebutuhan isian surat tugas ditetapkan.',
-  },
-] as const;
-
-function documentAccent(index: number) {
-  if (index === 0) return colors.accent;
-  if (index === 1) return colors.blue;
-  return colors.warning;
-}
-
-function documentAccentSoft(index: number) {
-  if (index === 0) return colors.accentSoft;
-  if (index === 1) return colors.blueSoft;
-  return colors.warningSoft;
-}
+import { documentTypes, isDocumentKind, type DocumentTypeInfo } from '../lib/document-types';
 
 type DraftIdentityFilter = 'all' | 'self' | 'other';
 type DraftDateFilter = 'all' | '3days' | '1week' | '1month' | 'custom';
@@ -66,19 +25,6 @@ const identityFilterOptions: DraftFilterOption[] = [
   { value: 'self', label: 'Saya sendiri' },
   { value: 'other', label: 'Pegawai lain' },
 ];
-
-const carouselScrollerWebStyle = {
-  overflowX: 'auto',
-  scrollSnapType: 'x mandatory',
-  scrollBehavior: 'smooth',
-  overscrollBehaviorX: 'contain',
-  scrollbarWidth: 'none',
-} as any;
-const carouselSlideWebStyle = { scrollSnapAlign: 'center', scrollSnapStop: 'always' } as any;
-
-function carouselPeekForWidth(width: number) {
-  return Math.min(56, Math.max(width < 400 ? 14 : 20, width * (width < 400 ? 0.055 : 0.085)));
-}
 
 const dateFilterOptions: DraftFilterOption[] = [
   { value: 'all', label: 'Semua tanggal' },
@@ -98,6 +44,20 @@ function draftCreationTime(draft: ReportDraft) {
   if (Number.isFinite(createdAt)) return createdAt;
   const updatedAt = Date.parse(draft.updatedAt || '');
   return Number.isFinite(updatedAt) ? updatedAt : 0;
+}
+
+function currentTimestamp() {
+  return Date.now();
+}
+
+function sameDraftVersions(current: ReportDraft[], next: ReportDraft[]) {
+  return current.length === next.length && current.every((draft, index) =>
+    draft.id === next[index]?.id && draft.updatedAt === next[index]?.updatedAt,
+  );
+}
+
+function sameProfile(current: EmployeeProfile, next: EmployeeProfile) {
+  return current.name === next.name && current.nip === next.nip && current.position === next.position;
 }
 
 function isoDateBoundary(value: string, endOfDay = false) {
@@ -124,10 +84,14 @@ function dateFilterStart(filter: DraftDateFilter, now: number) {
 }
 
 export default function HomeScreen() {
-  return <EmployeeDashboard />;
+  const { type } = useLocalSearchParams<{ type?: string }>();
+  if (!isDocumentKind(type)) return <Redirect href="/documents" />;
+  const document = documentTypes.find((item) => item.kind === type);
+  if (!document) return <Redirect href="/documents" />;
+  return <EmployeeDashboard document={document} />;
 }
 
-function EmployeeDashboard() {
+function EmployeeDashboard({ document }: { document: DocumentTypeInfo }) {
   const session = useSession();
   const showToast = useToast();
   const database = useSQLiteContext();
@@ -146,11 +110,11 @@ function EmployeeDashboard() {
   const [employeeFilter, setEmployeeFilter] = useState('');
   const [openFilter, setOpenFilter] = useState<'identity' | 'date' | 'sort' | 'employee' | null>(null);
   const [filterNow, setFilterNow] = useState(0);
-  const { syncing, statusMessage, synchronize } = useWorkspaceSync();
-  const [conflictCount, setConflictCount] = useState(0);
-  const [activeDocumentIndex, setActiveDocumentIndex] = useState(0);
-  const [carouselViewportWidth, setCarouselViewportWidth] = useState(0);
-  const carouselRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const filterNowRef = useRef(0);
+  const dateFilterRef = useRef(dateFilter);
+  useEffect(() => { dateFilterRef.current = dateFilter; }, [dateFilter]);
+  const [workspaceContentReady, setWorkspaceContentReady] = useState(false);
+  const { syncing, synchronize } = useWorkspaceSync();
   const [busyDraftId, setBusyDraftId] = useState('');
   const [busyDraftAction, setBusyDraftAction] = useState<'duplicate' | 'delete' | ''>('');
   const [draftActionMessage, setDraftActionMessage] = useState('');
@@ -165,11 +129,12 @@ function EmployeeDashboard() {
     return [...names.values()].sort((left, right) => left.localeCompare(right, 'id'));
   }, [drafts]);
 
+  const relativeDateNow = dateFilter === '3days' || dateFilter === '1week' || dateFilter === '1month' ? filterNow : 0;
   const filteredDrafts = useMemo(() => {
     const from = dateFilter === 'custom' && createdFrom ? isoDateBoundary(createdFrom) : null;
     const to = dateFilter === 'custom' && createdTo ? isoDateBoundary(createdTo, true) : null;
     if (from !== null && to !== null && from > to) return [];
-    const now = filterNow;
+    const now = relativeDateNow;
     const quickStart = dateFilter !== 'all' && dateFilter !== 'custom' && now ? dateFilterStart(dateFilter, now) : null;
     const filtered = drafts.filter((draft) => {
       if (identityFilter !== 'all' && draft.identityMode !== identityFilter) return false;
@@ -183,24 +148,44 @@ function EmployeeDashboard() {
       return true;
     });
     return filtered.sort((left, right) => (draftCreationTime(left) - draftCreationTime(right)) * (sortOrder === 'asc' ? 1 : -1));
-  }, [createdFrom, createdTo, dateFilter, drafts, employeeFilter, filterNow, identityFilter, sortOrder]);
+  }, [createdFrom, createdTo, dateFilter, drafts, employeeFilter, relativeDateNow, identityFilter, sortOrder]);
 
   useWorkspaceFocusEffect(useCallback(() => {
     if (!session.user) return;
     let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const user = session.user;
-    setFilterNow(Date.now());
-    void Promise.all([
-      getDrafts(database, user.id), getProfile(database), getSyncMetas(database),
-      getLocalConflicts(database, user.role === 'admin' ? undefined : user.id),
-    ]).then(([localDrafts, nextProfile, metas, conflicts]) => {
-      if (!active) return;
-      setDrafts(localDrafts.filter((draft) => !metas[draft.id]?.hidden));
-      setProfile(nextProfile);
-      setConflictCount(conflicts.length);
-    }).catch(() => { if (active) showToast('Daftar draft belum dapat dibuka.', 'error'); });
-    return () => { active = false; };
-  }, [database, session.user, showToast]));
+    const refreshRelativeDateFilter = () => {
+      if (dateFilterRef.current === 'all' || dateFilterRef.current === 'custom') return;
+      const now = Date.now();
+      const previousDay = filterNowRef.current ? new Date(filterNowRef.current).toDateString() : '';
+      if (previousDay !== new Date(now).toDateString()) {
+        filterNowRef.current = now;
+        setFilterNow(now);
+      }
+    };
+    const loadWorkspace = () => {
+      refreshRelativeDateFilter();
+      void Promise.all([
+        getDrafts(database, user.id), getProfile(database), getSyncMetas(database),
+      ]).then(([localDrafts, nextProfile, metas]) => {
+        if (!active) return;
+        const visibleDrafts = document.kind === 'perjadin' ? localDrafts.filter((draft) => !metas[draft.id]?.hidden) : [];
+        setDrafts((current) => sameDraftVersions(current, visibleDrafts) ? current : visibleDrafts);
+        setProfile((current) => sameProfile(current, nextProfile) ? current : nextProfile);
+        setWorkspaceContentReady(true);
+      }).catch(() => {
+        if (!active) return;
+        setWorkspaceContentReady(true);
+        showToast('Daftar draft belum dapat dibuka.', 'error');
+      });
+    };
+    refreshTimer = setTimeout(loadWorkspace, 210);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [database, document.kind, session.user, showToast]));
 
   const hideDraftFromWorkspace = useCallback(async (draft: ReportDraft) => {
     if (!session.user) return;
@@ -311,6 +296,11 @@ function EmployeeDashboard() {
     if (openFilter === 'date') {
       const nextDateFilter = value as DraftDateFilter;
       setDateFilter(nextDateFilter);
+      if (nextDateFilter === '3days' || nextDateFilter === '1week' || nextDateFilter === '1month') {
+        const now = currentTimestamp();
+        filterNowRef.current = now;
+        setFilterNow(now);
+      }
       if (nextDateFilter !== 'custom') {
         setCreatedFrom('');
         setCreatedTo('');
@@ -337,41 +327,20 @@ function EmployeeDashboard() {
   const completionPercent = drafts.length ? Math.round((ready / drafts.length) * 100) : 0;
   const readyBarWidth = drafts.length ? `${completionPercent}%` : '0%';
   const incompleteBarWidth = drafts.length ? `${100 - completionPercent}%` : '0%';
-  const carouselGap = 8;
-  const carouselPeek = carouselViewportWidth > 0 ? carouselPeekForWidth(carouselViewportWidth) : 0;
-  const carouselSidePadding = carouselViewportWidth > 0 ? carouselPeek + carouselGap : 0;
-  const carouselSlideWidth = carouselViewportWidth > 0 ? carouselViewportWidth - carouselSidePadding * 2 : 0;
-  const carouselSnapInterval = carouselSlideWidth > 0 ? carouselSlideWidth + carouselGap : 0;
-  const transitionDocument = (nextIndex: number) => {
-    const index = Math.max(0, Math.min(documentTypes.length - 1, nextIndex));
-    setActiveDocumentIndex(index);
-    if (carouselSnapInterval > 0) carouselRef.current?.scrollTo({ x: index * carouselSnapInterval, animated: true });
-  };
-  const moveDocument = (direction: -1 | 1) => {
-    transitionDocument((activeDocumentIndex + direction + documentTypes.length) % documentTypes.length);
-  };
-  const updateCarouselIndex = (offsetX: number) => {
-    if (carouselSnapInterval <= 0) return;
-    const index = Math.max(0, Math.min(documentTypes.length - 1, Math.round(offsetX / carouselSnapInterval)));
-    setActiveDocumentIndex((current) => current === index ? current : index);
-  };
-  const handleCarouselLayout = (nextWidth: number) => {
-    if (nextWidth <= 0 || Math.abs(nextWidth - carouselViewportWidth) < 1) return;
-    setCarouselViewportWidth(nextWidth);
-    const nextPeek = carouselPeekForWidth(nextWidth);
-    const nextSidePadding = nextPeek + carouselGap;
-    const nextSlideWidth = nextWidth - nextSidePadding * 2;
-    requestAnimationFrame(() => carouselRef.current?.scrollTo({ x: activeDocumentIndex * (nextSlideWidth + carouselGap), animated: false }));
-  };
+  if (!workspaceContentReady) return <View style={[styles.page, styles.lazyLoadingPage]}>
+    <ActivityIndicator size="large" color={colors.blue} />
+    <Text style={styles.lazyLoadingTitle}>Menyiapkan ruang kerja</Text>
+    <Text style={styles.lazyLoadingText}>Memuat draft setelah halaman siap.</Text>
+  </View>;
 
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={[styles.content, styles.contentReworked, wide && styles.wideContent, wide && styles.wideContentReworked, smallPhone && styles.contentSmallPhone]}>
         <PageHeader
           brand
-          eyebrow={session.user?.role === 'admin' ? 'TAMPILAN PENGGUNA · ADMIN' : 'RUANG KERJA PEGAWAI'}
-          title="Beranda SIMPEL-DOK"
-          description="Pilih jenis dokumen atau lanjutkan draft yang tersimpan."
+          eyebrow={`${session.user?.role === 'admin' ? 'TAMPILAN PENGGUNA · ADMIN' : 'RUANG KERJA PEGAWAI'} · ${document.tabLabel.toLocaleUpperCase('id-ID')}`}
+          title={document.kind === 'perjadin' ? 'Laporan Perjalanan Dinas' : document.name}
+          description={document.description}
           rightContent={<View style={styles.accountActions}>
             <Pressable
               hoverScale={1.006}
@@ -394,7 +363,7 @@ function EmployeeDashboard() {
               </View>
               {!compact && <Text style={styles.headerSyncLabel}>{syncing ? 'Menyinkronkan…' : 'Sinkronkan'}</Text>}
             </Pressable>
-            <Link href="/profile" asChild><Pressable hoverScale={1.006} style={styles.profileButton}>
+            <Link href={{ pathname: '/profile', params: { type: document.kind } }} asChild><Pressable hoverScale={1.006} style={styles.profileButton}>
               <View style={styles.avatar}><Text style={styles.avatarText}>{profile.name ? profile.name.trim().charAt(0).toUpperCase() : 'P'}</Text></View>
               <View style={styles.profileButtonText}><Text style={styles.profileName} numberOfLines={1}>{profile.name || 'Lengkapi profil'}</Text><Text style={styles.profilePosition} numberOfLines={1}>{profile.position || 'Profil pegawai'}</Text></View>
             </Pressable></Link>
@@ -403,11 +372,28 @@ function EmployeeDashboard() {
         />
 
         <View style={[styles.overviewGrid, wide && styles.overviewGridWide]}>
+        <View style={[styles.documentPanel, styles.workspaceLaunchPanel, compact && styles.workspaceLaunchPanelCompact, smallPhone && styles.documentPanelSmallPhone]}>
+          <View style={styles.workspaceLaunchCopy}>
+            <Text style={styles.carouselKicker}>RUANG KERJA {document.tabLabel.toLocaleUpperCase('id-ID')}</Text>
+            <Text style={[styles.workspaceLaunchTitle, smallPhone && styles.workspaceLaunchTitleSmallPhone]}>{document.name}</Text>
+            <Text style={styles.workspaceLaunchDescription}>{document.available
+              ? 'Mulai laporan baru atau lanjutkan draft yang sudah tersimpan di bawah.'
+              : 'Pilihan jenis dokumen sudah tersedia. Form pengisiannya akan diaktifkan setelah format dokumen ditetapkan.'}</Text>
+          </View>
+          <ActionButton
+            label={document.kind === 'perjadin' ? 'Buat Laporan Perjalanan Dinas' : `Buat ${document.shortName}`}
+            onPress={() => router.push('/report/new')}
+            disabled={!document.available}
+            variant="secondary"
+            style={[styles.primaryButton, styles.workspaceCreateButton, compact && styles.workspaceCreateButtonCompact]}
+          />
+        </View>
+
         <View style={[styles.dashboard, styles.dashboardPanel, smallPhone && styles.dashboardPanelSmallPhone]}>
           <View style={styles.dashboardHeading}>
             <View>
               <Text style={styles.dashboardKicker}>RINGKASAN DRAFT</Text>
-              <Text style={styles.dashboardTitle}>Progres laporan</Text>
+              <Text style={styles.dashboardTitle}>Progres {document.tabLabel}</Text>
             </View>
             <Text style={styles.dashboardHint}>Saat beranda dibuka</Text>
           </View>
@@ -436,102 +422,16 @@ function EmployeeDashboard() {
           </View>
         </View>
 
-        <View style={[styles.documentCarousel, styles.documentPanel, wide && styles.documentPanelWide, smallPhone && styles.documentPanelSmallPhone]}>
-          <View style={[styles.carouselHeader, styles.documentPanelHeader, smallPhone && styles.carouselHeaderSmallPhone]}>
-            <View style={[styles.carouselHeading, smallPhone && styles.carouselHeadingSmallPhone]}>
-              <Text style={styles.carouselKicker}>JENIS DOKUMEN</Text>
-              <Text style={[styles.carouselTitle, smallPhone && styles.carouselTitleSmallPhone]}>Apa yang ingin Anda susun?</Text>
-              {!smallPhone ? <Text style={styles.documentPanelHint}>Geser kartu ke samping atau gunakan tombol untuk berpindah. Draft tersimpan dapat dilanjutkan di bawah.</Text> : null}
-            </View>
-            <View style={styles.carouselControls}>
-              <CarouselControl compact={smallPhone} direction="previous" onPress={() => moveDocument(-1)} />
-              <Text style={styles.carouselCount}>{String(activeDocumentIndex + 1).padStart(2, '0')} / {String(documentTypes.length).padStart(2, '0')}</Text>
-              <CarouselControl compact={smallPhone} direction="next" onPress={() => moveDocument(1)} />
-            </View>
-          </View>
-
-          <View style={styles.carouselViewport} onLayout={(event) => handleCarouselLayout(event.nativeEvent.layout.width)}>
-            <ScrollView
-              ref={carouselRef}
-              horizontal
-              nestedScrollEnabled
-              snapToInterval={Platform.OS === 'web' || carouselSnapInterval <= 0 ? undefined : carouselSnapInterval}
-              snapToAlignment={Platform.OS === 'web' ? undefined : 'start'}
-              decelerationRate={Platform.OS === 'web' ? undefined : 'normal'}
-              disableIntervalMomentum={false}
-              showsHorizontalScrollIndicator={false}
-              scrollEventThrottle={16}
-              onScroll={(event) => updateCarouselIndex(event.nativeEvent.contentOffset.x)}
-              onMomentumScrollEnd={(event) => updateCarouselIndex(event.nativeEvent.contentOffset.x)}
-              style={[styles.carouselScroller, Platform.OS === 'web' && carouselScrollerWebStyle]}
-              contentContainerStyle={[styles.carouselScrollerContent, { paddingHorizontal: carouselSidePadding, gap: carouselGap }]}
-            >
-              {documentTypes.map((document, index) => {
-                const accent = documentAccent(index);
-                const accentSoft = documentAccentSoft(index);
-                const documentConflicts = document.kind === 'perjadin' ? conflictCount : 0;
-                const documentStatusMessage = statusMessage.toLocaleLowerCase('id-ID').includes('konflik perlu ditinjau')
-                  ? `${documentConflicts} konflik perlu ditinjau`
-                  : statusMessage;
-                return <View key={document.code} style={[styles.carouselSlidePage, carouselViewportWidth > 0 ? { width: carouselSlideWidth } : styles.carouselSlidePageInitial, Platform.OS === 'web' && carouselSlideWebStyle]}>
-                  <View style={[styles.documentSlide, styles.documentSlideReworked, smallPhone && styles.documentSlideSmallPhone, wide && styles.documentSlideWide, { borderLeftColor: accent }]}>
-                  <View style={[styles.documentSlideMain, styles.documentSlideMainReworked, smallPhone && styles.documentSlideMainSmallPhone]}>
-                      <View style={[styles.documentSlideMeta, smallPhone && styles.documentSlideMetaSmallPhone, { backgroundColor: accentSoft, borderColor: accent }]}>
-                        <Text style={[styles.documentCode, smallPhone && styles.documentCodeSmallPhone, { color: accent }]}>{document.code} / 03</Text>
-                        <View style={[styles.availabilityTag, smallPhone && styles.availabilityTagSmallPhone, document.available ? styles.availabilityTagReady : styles.availabilityTagPlanned]}>
-                          <Text style={[styles.availabilityText, smallPhone && styles.availabilityTextSmallPhone, document.available ? styles.availabilityTextReady : styles.availabilityTextPlanned]}>
-                            {document.available ? 'TERSEDIA' : 'BELUM TERSEDIA'}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.documentTitle, smallPhone && styles.documentTitleSmallPhone]}>{document.name}</Text>
-                      <Text style={[styles.documentDescription, smallPhone && styles.documentDescriptionSmallPhone]}>{document.description}</Text>
-                      {document.available ? (
-                        <ActionButton label="Buat laporan perjalanan dinas" onPress={() => router.push('/report/new')} variant="secondary" style={[styles.primaryButton, smallPhone && styles.primaryButtonSmallPhone]} />
-                      ) : (
-                        <View style={[styles.plannedNote, smallPhone && styles.plannedNoteSmallPhone]}>
-                          <Text style={[styles.plannedNoteLabel, smallPhone && styles.plannedNoteLabelSmallPhone]}>Rencana jenis dokumen</Text>
-                          <Text style={[styles.plannedNoteText, smallPhone && styles.plannedNoteTextSmallPhone]}>Format dan alur pengisian akan mengikuti kebutuhan dokumen yang ditetapkan.</Text>
-                        </View>
-                      )}
-                    </View>
-                    <View style={[styles.documentSlideAside, styles.documentSlideAsideReworked, smallPhone && styles.documentSlideAsideSmallPhone, wide && styles.documentSlideWideAside, { backgroundColor: accentSoft }]}>
-                      <Text style={[styles.asideLabel, smallPhone && styles.asideLabelSmallPhone]}>{document.available ? 'KETERSEDIAAN' : 'TAHAP SAAT INI'}</Text>
-                      <Text style={[styles.asideValue, smallPhone && styles.asideValueSmallPhone]}>{document.available ? 'Siap digunakan' : 'Menunggu format'}</Text>
-                      <View style={[styles.asideRule, smallPhone && styles.asideRuleSmallPhone]} />
-                      <Text style={[styles.asideLabel, smallPhone && styles.asideLabelSmallPhone]}>{document.available ? 'HASIL DOKUMEN' : 'JENIS DOKUMEN'}</Text>
-                      <Text style={[styles.asideValue, smallPhone && styles.asideValueSmallPhone]}>{document.available ? 'PDF, XLSX, dan Word' : document.shortName}</Text>
-                      {document.available ? <Text style={[styles.asideHint, smallPhone && styles.asideHintSmallPhone]}>Draft dapat disimpan saat offline.</Text> : null}
-                      <View style={[styles.syncStatus, smallPhone && styles.syncStatusSmallPhone]}><View style={styles.syncStatusDot} /><Text style={[styles.syncStatusText, smallPhone && styles.syncStatusTextSmallPhone]}>{syncing ? 'Sedang menyinkronkan…' : documentStatusMessage}</Text></View>
-                    </View>
-                  </View>
-                </View>;
-              })}
-            </ScrollView>
-          </View>
-
-          <View style={[styles.carouselPagination, styles.carouselPaginationReworked, smallPhone && styles.carouselPaginationSmallPhone]}>
-            {documentTypes.map((document, index) => {
-              const selected = index === activeDocumentIndex;
-              const accent = documentAccent(index);
-              return <Pressable key={document.code} accessibilityRole="button" accessibilityLabel={`Tampilkan ${document.name}`} accessibilityState={{ selected }} onPress={() => transitionDocument(index)} style={[styles.paginationItem, styles.paginationItemReworked, smallPhone && styles.paginationItemSmallPhone, { borderLeftColor: accent, borderLeftWidth: 5 }, selected && { borderColor: accent, backgroundColor: documentAccentSoft(index) }]}>
-                <Text style={[styles.paginationCode, selected && styles.paginationTextSelected, selected && { color: accent }]}>{document.code}</Text>
-                <Text numberOfLines={1} style={[styles.paginationName, selected && styles.paginationTextSelected, selected && { color: accent }]}>{document.tabLabel}</Text>
-              </Pressable>;
-            })}
-          </View>
-        </View>
-
         </View>
 
         <View style={styles.workspaceSection}>
         <View style={[styles.sectionHeader, styles.workspaceHeading]}>
-          <View><Text style={styles.sectionTitle}>Draft laporan perjalanan dinas</Text><Text style={styles.sectionSubtitle}>Lanjutkan penyusunan yang tersimpan.</Text></View>
+          <View><Text style={styles.sectionTitle}>Draft {document.tabLabel}</Text><Text style={styles.sectionSubtitle}>Lanjutkan penyusunan yang tersimpan.</Text></View>
           <View style={styles.countPill}><Text style={styles.countPillText}>{filteredDrafts.length} dari {drafts.length} draft</Text></View>
         </View>
 
         <View style={[styles.workspaceActions, styles.workspaceActionsReworked]}>
-          <Link href="/calendar" asChild><Pressable style={styles.workspaceAction}><Text style={styles.workspaceActionText}>Kalender</Text></Pressable></Link>
+          {document.kind === 'perjadin' ? <Link href={{ pathname: '/calendar', params: { type: document.kind } }} asChild><Pressable style={styles.workspaceAction}><Text style={styles.workspaceActionText}>Kalender</Text></Pressable></Link> : null}
           {session.user?.role === 'admin' ? <Link href="/admin" asChild><Pressable style={styles.workspaceAction}><Text style={styles.workspaceActionText}>Ruang admin</Text></Pressable></Link> : null}
           <Pressable style={styles.workspaceAction} onPress={() => router.push('/restore-requests')}><Text style={styles.workspaceActionText}>Draft tersembunyi</Text></Pressable>
         </View>
@@ -572,10 +472,11 @@ function EmployeeDashboard() {
         {incomplete > 0 && <View style={styles.reminder}><View style={styles.reminderIcon}><Text style={styles.reminderIconText}>!</Text></View><View style={{ flex: 1 }}><Text style={styles.reminderTitle}>Ada {incomplete} draft yang belum selesai</Text><Text style={styles.reminderText}>Lengkapi isian wajib dan minimal satu rincian kegiatan sebelum ekspor.</Text></View></View>}
 
         {drafts.length === 0 ? <View style={[styles.emptyCard, styles.emptyCardReworked]}>
-          <View style={styles.emptyIcon}><Text style={styles.emptyIconText}>SPD</Text></View>
-          <Text style={styles.emptyTitle}>Belum ada draft laporan</Text>
-          <Text style={styles.emptyText}>Mulai dari laporan perjalanan dinas pertama Anda. Draft dapat disimpan dan dilanjutkan nanti.</Text>
-          <Pressable style={styles.secondaryButton} onPress={() => router.push('/report/new')}><Text style={styles.secondaryButtonText}>Buat laporan pertama</Text></Pressable>
+          <View style={styles.emptyIcon}><Text style={styles.emptyIconText}>{document.kind === 'perjadin' ? 'SPD' : document.kind.toUpperCase()}</Text></View>
+          <Text style={styles.emptyTitle}>Belum ada draft {document.tabLabel}</Text>
+          <Text style={styles.emptyText}>{document.available
+            ? 'Draft yang disimpan akan muncul di sini dan dapat dilanjutkan kapan saja.'
+            : 'Ruang kerja ini siap dipilih. Form dan daftar draft akan muncul setelah format dokumennya tersedia.'}</Text>
         </View> : filteredDrafts.length === 0 ? <View style={[styles.emptyFilterCard, styles.emptyFilterCardReworked]}>
           <Text style={styles.emptyFilterTitle}>Tidak ada draft yang cocok</Text>
           <Text style={styles.emptyFilterText}>Ubah pilihan filter atau atur ulang untuk melihat seluruh draft.</Text>
@@ -626,10 +527,12 @@ function EmployeeDashboard() {
                     accessibilityRole="button"
                     accessibilityLabel={`Duplikasi draft ${draft.employeeName || 'tanpa nama'}`}
                     accessibilityHint="Membuat salinan draft baru tanpa mengubah draft ini."
+                    accessibilityState={{ busy: busyDraftId === draft.id && busyDraftAction === 'duplicate' }}
                     disabled={busyDraftId !== '' || syncing}
                     style={[styles.duplicateDraftButton, (busyDraftId !== '' || syncing) && styles.removeDraftButtonDisabled]}
                     onPress={() => void duplicateDraft(draft)}
                   >
+                    {busyDraftId === draft.id && busyDraftAction === 'duplicate' ? <ActivityIndicator size="small" color={colors.blueDeep} /> : null}
                     <Text style={styles.duplicateDraftButtonText}>{busyDraftId === draft.id && busyDraftAction === 'duplicate' ? 'Menyalin…' : 'Duplikasi'}</Text>
                   </Pressable>
                   <Pressable
@@ -654,25 +557,6 @@ function EmployeeDashboard() {
       </ScrollView>
     </View>
   );
-}
-
-function CarouselControl({ direction, onPress, compact = false }: { direction: 'previous' | 'next'; onPress: () => void; compact?: boolean }) {
-  const [hovered, setHovered] = useState(false);
-  const isNext = direction === 'next';
-  const label = isNext ? 'Berikutnya' : 'Sebelumnya';
-  return <Pressable
-    accessibilityRole="button"
-    accessibilityLabel={`Jenis dokumen ${label.toLowerCase()}`}
-    onPress={onPress}
-    onHoverIn={() => setHovered(true)}
-    onHoverOut={() => setHovered(false)}
-    android_ripple={{ color: isNext ? 'rgba(255,255,255,0.18)' : 'rgba(47,111,237,0.14)' }}
-    style={({ pressed }) => [styles.carouselControl, styles.carouselControlNative, compact && styles.carouselControlCompact, isNext ? styles.carouselControlNext : styles.carouselControlPrevious, hovered && styles.carouselControlHovered, pressed && styles.carouselControlPressed]}
-  >
-    {!isNext ? <View style={[styles.carouselArrow, compact && styles.carouselArrowCompact]}><Text style={styles.carouselArrowText}>‹</Text></View> : null}
-    {!compact ? <Text style={[styles.carouselControlText, isNext && styles.carouselControlTextNext]}>{label}</Text> : null}
-    {isNext ? <View style={[styles.carouselArrow, styles.carouselArrowNext, compact && styles.carouselArrowCompact]}><Text style={styles.carouselArrowText}>›</Text></View> : null}
-  </Pressable>;
 }
 
 function FilterTrigger({ label, value, expanded, onPress }: { label: string; value: string; expanded: boolean; onPress: () => void }) {
@@ -718,6 +602,9 @@ function DashboardMetric({ label, value, note, accent, smallPhone }: { label: st
 
 const styles = StyleSheet.create({
   page: { flex: 1, flexDirection: 'column', backgroundColor: colors.page, ...(Platform.OS === 'web' ? pageBackground : {}) },
+  lazyLoadingPage: { alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
+  lazyLoadingTitle: { color: colors.ink, fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  lazyLoadingText: { color: colors.muted, fontSize: 12, textAlign: 'center' },
   content: { paddingHorizontal: 16, paddingTop: 22, paddingBottom: 44, width: '100%', maxWidth: 1320, alignSelf: 'center' }, wideContent: { paddingHorizontal: 28, paddingTop: 32 },
   topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.blueDeep, borderWidth: 2, borderColor: colors.blue, borderLeftWidth: 6, borderLeftColor: colors.accentBright, borderRadius: 16, paddingHorizontal: 20, paddingVertical: 18, marginBottom: 22, gap: 12, ...shadows.raised },
   brandInline: { marginBottom: 17 },
@@ -738,8 +625,8 @@ const styles = StyleSheet.create({
   headerSyncPressed: { borderColor: colors.blue, backgroundColor: 'rgba(237,244,255,0.96)' },
   headerSyncBusy: { opacity: 0.82 },
   dashboard: { marginBottom: 23 }, dashboardHeading: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: 10, marginBottom: 12 }, dashboardKicker: { color: colors.blue, fontSize: 10, fontWeight: '600', letterSpacing: 1 }, dashboardTitle: { color: colors.ink, fontSize: 20, lineHeight: 26, fontWeight: '500', marginTop: 3 }, dashboardHint: { color: colors.mutedSoft, fontSize: 11 },
-  dashboardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 }, dashboardMetric: { flexGrow: 1, flexBasis: '22%', minWidth: 142, minHeight: 126, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.line, borderRadius: 14, ...shadows.card, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(255,255,255,0.66)', borderColor: 'rgba(255,255,255,0.96)', backdropFilter: 'blur(14px)', boxShadow: '0 12px 28px rgba(30,58,100,0.085), inset 0 1px 0 rgba(255,255,255,0.96)', backgroundImage: 'linear-gradient(145deg, rgba(255,255,255,0.88) 0%, rgba(239,246,255,0.68) 62%, rgba(233,248,240,0.72) 100%)' } : {}) }, dashboardMetricCompact: { flexBasis: '47%', minWidth: 0 }, dashboardMetricHead: { minHeight: 91, justifyContent: 'space-between', paddingHorizontal: 15, paddingTop: 13, paddingBottom: 12, borderTopLeftRadius: 12, borderTopRightRadius: 12 }, dashboardMetricLabel: { color: colors.surface, fontSize: 11, fontWeight: '700', letterSpacing: 0.35 }, dashboardMetricValue: { color: colors.surface, fontSize: 28, lineHeight: 34, fontWeight: '700' }, dashboardMetricNote: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 0, paddingHorizontal: 15, paddingVertical: 11 },
-  dashboardChart: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.blueLine, borderLeftWidth: 5, borderLeftColor: colors.blue, borderRadius: 14, padding: 16, marginTop: 12, ...shadows.card, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(255,255,255,0.68)', borderColor: 'rgba(255,255,255,0.96)', backdropFilter: 'blur(14px)', boxShadow: '0 12px 28px rgba(30,58,100,0.08), inset 0 1px 0 rgba(255,255,255,0.96)', backgroundImage: 'linear-gradient(145deg, rgba(255,255,255,0.86) 0%, rgba(239,246,255,0.68) 65%, rgba(233,248,240,0.70) 100%)' } : {}) }, dashboardChartHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }, dashboardChartCopy: { flex: 1 }, dashboardChartTitle: { color: colors.inkSoft, fontSize: 13, fontWeight: '600' }, dashboardChartSubtitle: { color: colors.muted, fontSize: 11, marginTop: 3 }, dashboardChartPercent: { color: colors.blueDeep, fontSize: 22, fontWeight: '700' }, dashboardBar: { height: 12, flexDirection: 'row', overflow: 'hidden', backgroundColor: colors.surfaceMuted, borderRadius: 8, marginTop: 14 }, dashboardBarReady: { height: '100%', backgroundColor: colors.successBright }, dashboardBarIncomplete: { height: '100%', backgroundColor: colors.danger },
+  dashboardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 }, dashboardMetric: { flexGrow: 1, flexBasis: '22%', minWidth: 142, minHeight: 126, backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.line, borderRadius: 14, ...shadows.card, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(255,255,255,0.66)', borderColor: 'rgba(255,255,255,0.96)', backdropFilter: 'blur(20px) saturate(155%)', boxShadow: '0 12px 28px rgba(14,76,67,0.085), inset 0 1px 0 rgba(255,255,255,0.96)', backgroundImage: 'linear-gradient(145deg, rgba(255,255,255,0.88) 0%, rgba(230,245,243,0.58) 62%, rgba(165,236,229,0.24) 100%)' } : {}) }, dashboardMetricCompact: { flexBasis: '47%', minWidth: 0 }, dashboardMetricHead: { minHeight: 91, justifyContent: 'space-between', paddingHorizontal: 15, paddingTop: 13, paddingBottom: 12, borderTopLeftRadius: 12, borderTopRightRadius: 12 }, dashboardMetricLabel: { color: colors.surface, fontSize: 11, fontWeight: '700', letterSpacing: 0.35 }, dashboardMetricValue: { color: colors.surface, fontSize: 28, lineHeight: 34, fontWeight: '700' }, dashboardMetricNote: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 0, paddingHorizontal: 15, paddingVertical: 11 },
+  dashboardChart: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.blueLine, borderLeftWidth: 5, borderLeftColor: colors.blue, borderRadius: 14, padding: 16, marginTop: 12, ...shadows.card, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(255,255,255,0.68)', borderColor: 'rgba(255,255,255,0.96)', backdropFilter: 'blur(20px) saturate(155%)', boxShadow: '0 12px 28px rgba(14,76,67,0.08), inset 0 1px 0 rgba(255,255,255,0.96)', backgroundImage: 'linear-gradient(145deg, rgba(255,255,255,0.86) 0%, rgba(230,245,243,0.58) 65%, rgba(165,236,229,0.22) 100%)' } : {}) }, dashboardChartHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }, dashboardChartCopy: { flex: 1 }, dashboardChartTitle: { color: colors.inkSoft, fontSize: 13, fontWeight: '600' }, dashboardChartSubtitle: { color: colors.muted, fontSize: 11, marginTop: 3 }, dashboardChartPercent: { color: colors.blueDeep, fontSize: 22, fontWeight: '700' }, dashboardBar: { height: 12, flexDirection: 'row', overflow: 'hidden', backgroundColor: colors.surfaceMuted, borderRadius: 8, marginTop: 14 }, dashboardBarReady: { height: '100%', backgroundColor: colors.successBright }, dashboardBarIncomplete: { height: '100%', backgroundColor: colors.danger },
   dashboardLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 11 }, dashboardLegendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 }, dashboardLegendReadyDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.successBright }, dashboardLegendIncompleteDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger }, dashboardLegendText: { color: colors.muted, fontSize: 11 }, dashboardLegendValue: { color: colors.inkSoft, fontWeight: '600' },
   documentCarousel: { marginBottom: 8 }, carouselHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, marginBottom: 12 }, carouselHeading: { flex: 1, minWidth: 220 }, carouselKicker: { color: colors.blue, fontSize: 11, fontWeight: '600', letterSpacing: 1 }, carouselTitle: { color: colors.ink, fontSize: 19, lineHeight: 25, fontWeight: '500', marginTop: 4 },
   carouselControls: { flexDirection: 'row', alignItems: 'center', gap: 8 }, carouselCount: { color: colors.blueDeep, fontSize: 11, fontWeight: '700', minWidth: 43, textAlign: 'center' },
@@ -765,7 +652,7 @@ const styles = StyleSheet.create({
   draftList: { gap: 10 }, draftCard: { backgroundColor: colors.surface, borderColor: colors.line, borderWidth: 2, borderRadius: 13, paddingHorizontal: 14, paddingTop: 13, paddingBottom: 10, ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) }, draftMain: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 11, marginHorizontal: -5, paddingHorizontal: 9, paddingVertical: 9, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: colors.blueLine, borderRadius: 10 }, draftIcon: { width: 37, height: 37, borderRadius: 9, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }, draftIconText: { color: colors.blueDeep, fontSize: 10, fontWeight: '700' }, draftIconComplete: { backgroundColor: colors.successSoft }, draftIconTextComplete: { color: colors.success }, draftDetails: { flex: 1 }, draftName: { color: colors.inkSoft, fontWeight: '600', fontSize: 13 }, draftMeta: { color: colors.mutedSoft, fontSize: 12, marginTop: 4 }, draftDestination: { color: colors.blueDeep, fontSize: 11, marginTop: 4 }, statusTag: { borderRadius: 4, paddingVertical: 5, paddingHorizontal: 8 }, incompleteTag: { backgroundColor: colors.warningSoft }, completeTag: { backgroundColor: colors.successSoft }, statusTagText: { fontSize: 11, fontWeight: '500' }, incompleteTagText: { color: colors.warning }, completeTagText: { color: colors.success }, draftArrow: { color: colors.accent, fontSize: 12, fontWeight: '500', marginLeft: 2 }, draftFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', borderTopWidth: 1, borderTopColor: colors.line, marginTop: 9, paddingTop: 8, paddingLeft: 48 }, updatedText: { color: colors.mutedSoft, fontSize: 11 },
   footerNote: { marginTop: 16, alignItems: 'center' }, footerNoteText: { color: colors.mutedSoft, fontSize: 11 },
   draftFootActions: { justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }, draftActionButtons: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  duplicateDraftButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: colors.blueLine, borderRadius: 9, paddingHorizontal: 11 },
+  duplicateDraftButton: { minHeight: 44, minWidth: 88, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: colors.blueLine, borderRadius: 9, paddingHorizontal: 11 },
   duplicateDraftButtonText: { color: colors.blueDeep, fontSize: 11, fontWeight: '600' },
   removeDraftButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 9, paddingHorizontal: 11 },
   removeDraftButtonDisabled: { opacity: 0.55 },
@@ -784,6 +671,14 @@ const styles = StyleSheet.create({
   documentPanel: { flexGrow: 0, flexShrink: 1, minWidth: 0, marginBottom: 0, padding: 19, borderWidth: 1, borderRadius: 18, ...shadows.card, ...liquidGlassSurface },
   documentPanelSmallPhone: { padding: 12, borderRadius: 15 },
   documentPanelWide: { width: '100%' },
+  workspaceLaunchPanel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 18, borderTopWidth: 4, borderTopColor: colors.accent },
+  workspaceLaunchPanelCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 13 },
+  workspaceLaunchCopy: { flex: 1, minWidth: 0 },
+  workspaceLaunchTitle: { color: colors.ink, fontSize: 20, lineHeight: 27, fontWeight: '700', marginTop: 6 },
+  workspaceLaunchTitleSmallPhone: { fontSize: 17, lineHeight: 23 },
+  workspaceLaunchDescription: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
+  workspaceCreateButton: { minWidth: 220, minHeight: 48, marginTop: 0, alignSelf: 'center' },
+  workspaceCreateButtonCompact: { width: '100%', minWidth: 0, alignSelf: 'stretch' },
   documentPanelHeader: { alignItems: 'flex-start', marginBottom: 14 },
   carouselHeadingSmallPhone: { minWidth: 0, flexBasis: '100%' },
   carouselHeaderSmallPhone: { gap: 8, marginBottom: 10 },
@@ -839,7 +734,7 @@ const styles = StyleSheet.create({
   workspaceHeading: { marginTop: 0, marginBottom: 12, paddingHorizontal: 15, paddingVertical: 13, backgroundColor: colors.surfaceTint, borderWidth: 1, borderColor: colors.blueLine, borderLeftWidth: 4, borderLeftColor: colors.blue, borderRadius: 12 },
   workspaceActionsReworked: { padding: 10, marginBottom: 12, backgroundColor: colors.surfaceMuted, borderWidth: 1, borderColor: colors.line, borderRadius: 12 },
   filterPanel: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 3, borderLeftColor: colors.blue, borderRadius: 12, padding: 13, shadowOpacity: 0.03, shadowRadius: 5, elevation: 1, ...(Platform.OS === 'web' ? { boxShadow: '0 2px 6px rgba(23, 59, 112, 0.04)' } : {}) },
-  draftCardReworked: { borderWidth: 1.5, borderColor: colors.line, borderRadius: 14, paddingHorizontal: 13, paddingTop: 12, paddingBottom: 10, shadowOpacity: 0.035, shadowRadius: 6, elevation: 1, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(255,255,255,0.80)', borderColor: 'rgba(255,255,255,0.94)', backdropFilter: 'blur(9px)', boxShadow: '0 8px 20px rgba(30,58,100,0.065), inset 0 1px 0 rgba(255,255,255,0.92)' } : {}) },
+  draftCardReworked: { borderWidth: 1.5, borderColor: colors.line, borderRadius: 14, paddingHorizontal: 13, paddingTop: 12, paddingBottom: 10, shadowOpacity: 0.035, shadowRadius: 6, elevation: 1, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(247,252,252,0.68)', borderColor: 'rgba(255,255,255,0.94)', backdropFilter: 'blur(20px) saturate(155%)', boxShadow: '0 8px 20px rgba(14,76,67,0.065), inset 0 1px 0 rgba(255,255,255,0.92)' } : {}) },
   draftMainReworked: { backgroundColor: colors.surfaceTint, borderWidth: 0, borderLeftWidth: 3, borderLeftColor: colors.blue, borderRadius: 11, marginHorizontal: 0, paddingHorizontal: 12, paddingVertical: 11 },
   draftMainSmallPhone: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingHorizontal: 10, paddingVertical: 10 },
   draftIdentitySmallPhone: { flexDirection: 'row', alignItems: 'flex-start', gap: 9 },

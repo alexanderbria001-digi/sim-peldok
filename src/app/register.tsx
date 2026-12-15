@@ -37,7 +37,7 @@ export default function RegisterScreen() {
     } catch (reason) { const message = firebaseErrorMessage(reason); setMessageKind('error'); setMessage(message); showToast(message, 'error'); }
     finally { setBusy(false); }
   };
-  return <AuthFrame eyebrow="PENDAFTARAN PEGAWAI" title="Buat akun SIMPEL-DOK" description="Semua kolom wajib diisi. Isi - pada NIP jika tidak tersedia. Email perlu diverifikasi dan akun menunggu aktivasi admin kantor.">
+  return <AuthFrame eyebrow="PENDAFTARAN PEGAWAI" title="Buat akun SIMPEL-DOK" description="Semua kolom wajib diisi. Isi - pada NIP jika tidak tersedia. Setelah email diverifikasi, akun langsung dapat digunakan.">
     {message ? <AuthMessage kind={messageKind}>{message}</AuthMessage> : null}
     <AuthField label="Username unik" requiredIndicator placeholder="contoh: nama.pegawai" value={fields.username} onChangeText={(value) => update('username', value)} autoComplete="username" />
     <AuthField label="Email pemulihan" requiredIndicator placeholder="nama@kantor.go.id" value={fields.email} onChangeText={(value) => update('email', value)} keyboardType="email-address" autoComplete="email" />

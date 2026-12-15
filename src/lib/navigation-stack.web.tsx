@@ -10,7 +10,15 @@ export function Stack(props: StackProps) {
   const mergedScreenOptions = typeof screenOptions === 'function'
     ? (args: Parameters<ScreenOptionsCallback>[0]) => {
         const options = screenOptions(args);
-        return { ...options, cardStyle: [options.cardStyle, { flex: 1 }] };
+        const { animationDuration, ...webOptions } = options as StackNavigationOptions & { animationDuration?: number };
+        const transitionSpec = animationDuration && webOptions.animation !== 'none'
+          ? {
+              open: { animation: 'timing' as const, config: { duration: animationDuration } },
+              close: { animation: 'timing' as const, config: { duration: animationDuration } },
+            }
+          : webOptions.transitionSpec;
+
+        return { ...webOptions, transitionSpec, cardStyle: [webOptions.cardStyle, { flex: 1 }] };
       }
     : {
         ...screenOptions,

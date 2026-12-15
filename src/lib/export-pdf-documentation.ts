@@ -1,6 +1,11 @@
-import { PDFDocument, PageSizes, StandardFonts } from 'pdf-lib';
+import { PDFDocument, PageSizes, StandardFonts } from 'pdf-lib/cjs';
 import { documentationLayout } from './documentation';
 import type { DocumentationPhoto } from './report';
+
+export async function getPdfPageCount(reportBase64: string): Promise<number> {
+  const pdf = await PDFDocument.load(reportBase64, { updateMetadata: false });
+  return pdf.getPageCount();
+}
 
 export async function appendDocumentationPages(reportBase64: string, photoPages: DocumentationPhoto[][]): Promise<string> {
   const pdf = await PDFDocument.load(reportBase64, { updateMetadata: false });

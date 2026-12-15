@@ -4,15 +4,17 @@ import { PageHeader } from '../components/ui';
 import { firebaseErrorMessage, useSession } from '../lib/session';
 import { useToast } from '../components/toast';
 import { colors, glassSurface, shadows } from '../lib/theme';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { documentTypes } from '../lib/document-types';
 
 type MenuDestination = '/conflicts' | '/restore-requests' | '/admin' | '/admin/audit' | '/admin/holidays';
 
 export default function MoreScreen() {
   const { user, logout } = useSession();
   const router = useRouter();
+  const { type } = useLocalSearchParams<{ type?: string }>();
   const showToast = useToast();
   const [loggingOut, setLoggingOut] = useState(false);
   const admin = user?.role === 'admin';
@@ -42,6 +44,16 @@ export default function MoreScreen() {
 
   return <ScrollView contentContainerStyle={styles.content}>
     <PageHeader eyebrow="NAVIGASI SIMPEL-DOK" title="Menu lainnya" description="Akses fitur tambahan dan pengelolaan kantor." />
+    <MenuSection title="JENIS DOKUMEN">
+      {documentTypes.map((document) => <MenuRow
+        key={document.kind}
+        title={document.name}
+        description={document.available ? 'Buka ruang kerja dan daftar draft Perjadin.' : 'Formulir belum tersedia.'}
+        marker={document.code}
+        selected={type === document.kind}
+        onPress={() => router.replace({ pathname: '/', params: { type: document.kind } })}
+      />)}
+    </MenuSection>
     <MenuSection title="FITUR PEGAWAI">
       {generalItems.map((item) => <MenuRow key={item.destination} {...item} onPress={() => open(item.destination)} />)}
     </MenuSection>
@@ -68,9 +80,9 @@ function MenuSection({ title, children }: { title: string; children: React.React
   </View>;
 }
 
-function MenuRow({ title, description, marker, onPress }: { title: string; description: string; marker: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.menuRow, pressed && styles.menuRowPressed]}>
-    <View style={styles.menuMarker}><Text style={styles.menuMarkerText}>{marker}</Text></View>
+function MenuRow({ title, description, marker, onPress, selected = false }: { title: string; description: string; marker: string; onPress: () => void; selected?: boolean }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={({ pressed }) => [styles.menuRow, selected && styles.menuRowSelected, pressed && styles.menuRowPressed]}>
+    <View style={[styles.menuMarker, selected && styles.menuMarkerSelected]}><Text style={styles.menuMarkerText}>{marker}</Text></View>
     <View style={styles.menuCopy}>
       <Text style={styles.menuTitle}>{title}</Text>
       <Text style={styles.menuDescription}>{description}</Text>
@@ -86,7 +98,9 @@ const styles = StyleSheet.create({
   sectionCard: { overflow: 'hidden', borderWidth: 1.5, borderColor: colors.line, borderRadius: 15, backgroundColor: colors.surface, ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) },
   menuRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },
   menuRowPressed: { backgroundColor: colors.blueSoft },
+  menuRowSelected: { backgroundColor: colors.blueSoft },
   menuMarker: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 11, borderWidth: 1, borderColor: colors.blueLine, backgroundColor: colors.blueSoft },
+  menuMarkerSelected: { borderColor: colors.blue, backgroundColor: colors.surface },
   menuMarkerText: { color: colors.blueDeep, fontSize: 16, lineHeight: 20, fontWeight: '700' },
   menuCopy: { flex: 1, minWidth: 0 },
   menuTitle: { color: colors.ink, fontSize: 14, lineHeight: 18, fontWeight: '700' },

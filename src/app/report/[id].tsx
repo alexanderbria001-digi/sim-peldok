@@ -13,7 +13,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import * as ImagePicker from 'expo-image-picker';
 import { exportPdf, exportXlsx } from '../../lib/export';
 import { documentationPhotoBudget, getDocumentationPhotos, maxDocumentationPhotos } from '../../lib/documentation';
-import { destinationTypeLabel, destinationVillagePlaceholder, getActivityDescriptionOptions, getPdfOrientation, isComplete, missingRequired, newActivity, nextActivityTemplate, normalizeActivityTemplates, parseDate, reportActivityDescription, tripDays, type Activity, type ActivityDescriptionOption, type DocumentationPhoto, type ReportDraft } from '../../lib/report';
+import { destinationTypeLabel, destinationVillagePlaceholder, formatDate, getActivityDescriptionOptions, getPdfOrientation, groupActivitiesByDate, isComplete, missingRequired, newActivity, nextActivityTemplate, normalizeActivityTemplates, parseDate, reportActivityDescription, synchronizeActivityDatesWithTrip, tripDays, type Activity, type ActivityDescriptionOption, type DocumentationPhoto, type ReportDraft } from '../../lib/report';
 import { prepareReportPhoto, reportPhotoUri } from '../../lib/report-photo';
 import { hasSelfPerjadinOnDate, type CalendarEntry } from '../../lib/calendar';
 import { getCalendarEntries, getDraft, getDrafts, getLocalConflicts, getProfile, getSyncMeta, saveDraft, saveLocalConflict } from '../../lib/local/sqlite';
@@ -66,7 +66,10 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
       const conflict = conflictId ? localConflicts.find((item) => item.conflictId === String(conflictId)) ?? null : null;
       if (active) {
         const loadedDraft = conflict?.localData ?? stored;
-        setDraft(loadedDraft ? normalizeActivityTemplates(loadedDraft) : null);
+        const normalizedDraft = loadedDraft ? normalizeActivityTemplates(loadedDraft) : null;
+        setDraft(normalizedDraft && tripDays(normalizedDraft) === 1
+          ? synchronizeActivityDatesWithTrip(normalizedDraft)
+          : normalizedDraft);
         setCalendarDrafts(ownDrafts);
         setCalendarEntries(ownEntries);
         setHasConflict(localConflicts.some((item) => item.draftId === String(id)) || meta?.syncState === 'conflict');
@@ -86,6 +89,9 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
   const completed = useMemo(() => draft ? isComplete(draft) : false, [draft]);
   const missing = useMemo(() => draft ? missingRequired(draft) : [], [draft]);
   const photos = useMemo(() => draft ? getDocumentationPhotos(draft) : [], [draft]);
+  const activityGroups = draft ? groupActivitiesByDate(draft.activities) : [];
+  const signatureSectionNumber = String(3 + activityGroups.length).padStart(2, '0');
+  const documentationSectionNumber = String(4 + activityGroups.length).padStart(2, '0');
   const isCalendarDateMarked = useCallback((dateKey: string) => hasSelfPerjadinOnDate(calendarDrafts, calendarEntries, dateKey), [calendarDrafts, calendarEntries]);
   const update = useCallback(<K extends keyof ReportDraft>(key: K, value: ReportDraft[K]) => {
     setDraft((current) => current ? ({ ...current, [key]: value }) : current);
@@ -110,43 +116,61 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
     setMessage('');
   };
 
-  const updateDateStart = (value: string) => {
+  const updateTripDate = (key: 'tripStart' | 'tripEnd', value: string) => {
     setDraft((current) => {
       if (!current) return current;
-      const date = parseDate(value);
-      return {
+      const next: ReportDraft = {
         ...current,
-        tripStart: value,
-        titleYear: date && !current.titleYearEdited ? String(date.getFullYear()) : current.titleYear,
-        activities: current.activities.map((activity) => activity.date ? activity : { ...activity, date: value }),
+        [key]: value,
       };
+      if (key === 'tripStart') {
+        const date = parseDate(value);
+        next.titleYear = date && !current.titleYearEdited ? String(date.getFullYear()) : current.titleYear;
+      }
+      return synchronizeActivityDatesWithTrip(next);
     });
     setSavedAt(null);
     setMessage('');
   };
 
+  const updateDateStart = (value: string) => updateTripDate('tripStart', value);
+
   const updateActivity = <K extends keyof Activity>(activityId: string, key: K, value: Activity[K]) => {
-    setDraft((current) => current ? ({ ...current, activities: current.activities.map((activity, index) => activity.id === activityId && !(index === 0 && key === 'description' && !activity.descriptionEditable) ? { ...activity, [key]: value } : activity) }) : current);
+    setDraft((current) => current ? ({ ...current, activities: current.activities.map((activity, index) => {
+      if (activity.id !== activityId || (index === 0 && key === 'description' && !activity.descriptionEditable)) return activity;
+      const updated = { ...activity, [key]: value } as Activity;
+      return key === 'date' ? { ...updated, dateAuto: false } : updated;
+    }) }) : current);
     setSavedAt(null);
   };
 
   const toggleActivityDescriptionEditing = (activity: Activity) => {
-    const currentDescription = draft ? reportActivityDescription(draft, activity) : activity.description;
     setDraft((current) => current ? ({
       ...current,
-      activities: current.activities.map((item) => item.id === activity.id ? {
-        ...item,
-        descriptionEditable: !item.descriptionEditable,
-        description: !item.descriptionEditable
-          ? currentDescription
-          : item.descriptionTemplate === 'destination'
-            ? ''
-            : item.descriptionTemplate === 'ishoma'
-              ? 'Ishoma'
-              : item.descriptionTemplate !== 'custom'
-                ? getActivityDescriptionOptions(item).find((option) => option.value === item.descriptionOption)?.label ?? item.description
-                : item.description,
-      } : item),
+      activities: current.activities.map((item) => {
+        if (item.id !== activity.id) return item;
+        const template = item.descriptionTemplate ?? (current.activities[0]?.id === item.id ? 'destination' : 'custom');
+        if (item.descriptionManual && !item.descriptionEditable && template !== 'custom') {
+          const options = getActivityDescriptionOptions(item, current.purpose);
+          const selectedOption = options.find((option) => option.value === item.descriptionOption)
+            ?? options.find((option) => option.value === 'default');
+          return {
+            ...item,
+            descriptionEditable: false,
+            descriptionManual: false,
+            description: template === 'destination' ? '' : template === 'ishoma' ? 'Ishoma' : selectedOption?.label ?? item.description,
+          };
+        }
+        if (!item.descriptionEditable) {
+          return {
+            ...item,
+            descriptionEditable: true,
+            descriptionManual: true,
+            description: reportActivityDescription(current, item),
+          };
+        }
+        return { ...item, descriptionEditable: false, descriptionManual: true };
+      }),
     }) : current);
     setSavedAt(null);
     setMessage('');
@@ -158,7 +182,7 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
       const index = current.activities.findIndex((activity) => activity.id === activityId);
       if (index < 0) return current;
       const activity = current.activities[index];
-      const option = getActivityDescriptionOptions(activity).find((item) => item.value === value);
+      const option = getActivityDescriptionOptions(activity, current.purpose).find((item) => item.value === value);
       if (!option) return current;
       return {
         ...current,
@@ -168,6 +192,7 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
           description: option.label,
           descriptionOption: value,
           descriptionEditable: false,
+          descriptionManual: false,
         } : item),
       };
     });
@@ -181,7 +206,7 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
       const index = current.activities.findIndex((item) => item.id === activityId);
       if (index < 0) return current;
       const source = current.activities[index];
-      const manualOverride = Boolean(source.descriptionEditable) && source.descriptionTemplate !== 'custom';
+      const manualOverride = Boolean(source.descriptionEditable || source.descriptionManual) && source.descriptionTemplate !== 'custom';
       const duplicated: Activity = {
         ...source,
         id: newActivity(source.date).id,
@@ -195,16 +220,40 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
     setMessage('');
   };
 
-  const moveActivity = (activityId: string, direction: -1 | 1) => {
+  const moveActivity = (activityId: string, direction: -1 | 1, groupActivityIds: string[]) => {
     setDraft((current) => {
       if (!current) return current;
       const index = current.activities.findIndex((item) => item.id === activityId);
-      const targetIndex = index + direction;
-      if (index < 0 || targetIndex < 0 || targetIndex >= current.activities.length) return current;
+      const groupIdSet = new Set(groupActivityIds);
+      const groupIndices = current.activities.flatMap((item, itemIndex) => groupIdSet.has(item.id) ? [itemIndex] : []);
+      const groupPosition = groupIndices.indexOf(index);
+      const targetIndex = groupIndices[groupPosition + direction];
+      if (index < 0 || groupPosition < 0 || targetIndex === undefined) return current;
       const activities = [...current.activities];
       [activities[index], activities[targetIndex]] = [activities[targetIndex], activities[index]];
       return { ...current, activities };
     });
+    setSavedAt(null);
+    setMessage('');
+  };
+
+  const updateActivityGroupDate = (activityIds: string[], value: string) => {
+    const activityIdSet = new Set(activityIds);
+    setDraft((current) => current ? synchronizeActivityDatesWithTrip({
+      ...current,
+      activities: current.activities.map((activity) => activityIdSet.has(activity.id)
+        ? { ...activity, date: value, dateAuto: false }
+        : activity),
+    }) : current);
+    setSavedAt(null);
+    setMessage('');
+  };
+
+  const addActivityToGroup = (date: string) => {
+    setDraft((current) => current ? {
+      ...current,
+      activities: [...current.activities, newActivity(date, nextActivityTemplate(current.activities), !date)],
+    } : current);
     setSavedAt(null);
     setMessage('');
   };
@@ -375,14 +424,14 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
   };
 
   if (loading) return <View style={styles.loading}><ActivityIndicator color={colors.accent} /><Text style={styles.loadingText}>Membuka draft…</Text></View>;
-  if (!draft) return <View style={styles.loading}><Text style={styles.loadingText}>{message || 'Draft tidak ditemukan.'}</Text><Pressable accessibilityRole="button" accessibilityLabel="Kembali ke laporan" onPress={() => router.replace('/')} style={styles.navigationBackButton}><Text style={styles.navigationBackText}>← Kembali ke laporan</Text></Pressable></View>;
+  if (!draft) return <View style={styles.loading}><Text style={styles.loadingText}>{message || 'Draft tidak ditemukan.'}</Text><Pressable accessibilityRole="button" accessibilityLabel="Kembali ke laporan" onPress={() => router.replace({ pathname: '/', params: { type: 'perjadin' } })} style={styles.navigationBackButton}><Text style={styles.navigationBackText}>← Kembali ke laporan</Text></Pressable></View>;
 
   const duration = tripDays(draft);
   const canExport = completed && (!hasConflict || conflictExportEnabled) && !processingPhotos && !exporting;
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={[styles.content, wide && styles.wideContent, smallPhone && styles.contentSmallPhone]} keyboardShouldPersistTaps="handled">
       <View style={styles.topRow}>
-        <Link href="/" asChild><Pressable accessibilityRole="button" accessibilityLabel="Kembali ke daftar draft" style={styles.navigationBackButton}><Text style={styles.navigationBackText}>← Kembali</Text></Pressable></Link>
+        <Link href={{ pathname: '/', params: { type: 'perjadin' } }} asChild><Pressable accessibilityRole="button" accessibilityLabel="Kembali ke daftar draft" style={styles.navigationBackButton}><Text style={styles.navigationBackText}>← Kembali</Text></Pressable></Link>
         <View style={[styles.saveState, savedAt ? styles.saveStateDone : null]}><View style={[styles.saveDot, savedAt ? styles.saveDotDone : null]} /><Text style={styles.saveStateText}>{savedAt ? `Tersimpan ${savedAt}` : 'Perubahan belum disimpan'}</Text></View>
       </View>
       <PageHeader eyebrow="LAPORAN PERJALANAN DINAS" title="Susun laporan" description="Isian tersimpan di perangkat. Anda dapat melanjutkan saat offline."  />
@@ -402,7 +451,7 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
           <Field label="Jabatan" required disabled={draft.identityMode === 'self'} value={draft.position} onChangeText={(value) => update('position', value)} placeholder="Jabatan pegawai" hint={draft.identityMode === 'self' ? 'Mengikuti profil pegawai.' : undefined} />
           <View style={styles.formPeriodBreak} />
           <Field label="Tanggal mulai perjadin" required dateFormat="report" value={draft.tripStart} onChangeText={updateDateStart} isDateMarked={isCalendarDateMarked} hint="Pilih tanggal dari kalender." />
-          <Field label="Tanggal akhir perjadin" required dateFormat="report" value={draft.tripEnd} onChangeText={(value) => update('tripEnd', value)} isDateMarked={isCalendarDateMarked} hint="Pilih tanggal dari kalender." />
+          <Field label="Tanggal akhir perjadin" required dateFormat="report" value={draft.tripEnd} onChangeText={(value) => updateTripDate('tripEnd', value)} isDateMarked={isCalendarDateMarked} hint="Pilih tanggal dari kalender." />
           <View style={styles.durationBox}><Text style={styles.durationLabel}>Lama Perjadin</Text><Text style={styles.durationValue}>{duration ? `${duration} hari` : 'Diisi otomatis'}</Text><Text style={styles.durationHint}>Dihitung dari tanggal mulai dan akhir perjadin.</Text></View>
           <Field label="Tahun pada judul" required value={draft.titleYear} onChangeText={(value) => { update('titleYear', value); update('titleYearEdited', true); }} placeholder="Tahun" hint="Mengikuti tahun tanggal mulai, tetap dapat diubah." />
         </View>
@@ -413,9 +462,11 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
           <Field label="Nomor surat tugas pada SPD" required value={draft.taskNumber} onChangeText={(value) => update('taskNumber', value)} placeholder="Contoh: B-1150D/15020/KP.650/2026" />
           <View style={[styles.field, styles.activityTypeField]}>
             <Text style={styles.fieldLabel}>Jenis kegiatan<Text style={styles.required}> *</Text></Text>
-            <View style={styles.choiceRow}>
-              <Choice compact={false} active={draft.activityType === 'pengawasan_pencacahan'} title="Pengawasan Pencacahan" onPress={() => update('activityType', 'pengawasan_pencacahan')} />
-              <Choice compact={false} active={draft.activityType === 'pencacahan'} title="Pencacahan" onPress={() => update('activityType', 'pencacahan')} />
+            <View style={[styles.choiceRow, styles.activityTypeChoiceRow, compact && styles.choiceColumn]}>
+              <Choice compact={compact} style={!compact && styles.activityTypeChoice} active={draft.activityType === 'pengawasan_pencacahan'} title="Pengawasan Pencacahan" onPress={() => update('activityType', 'pengawasan_pencacahan')} />
+              <Choice compact={compact} style={!compact && styles.activityTypeChoice} active={draft.activityType === 'pencacahan'} title="Pencacahan" onPress={() => update('activityType', 'pencacahan')} />
+              <Choice compact={compact} style={!compact && styles.activityTypeChoice} active={draft.activityType === 'pemutakhiran'} title="Pemutakhiran" onPress={() => update('activityType', 'pemutakhiran')} />
+              <Choice compact={compact} style={!compact && styles.activityTypeChoice} active={draft.activityType === 'pengawasan_pemutakhiran'} title="Pengawasan Pemutakhiran" onPress={() => update('activityType', 'pengawasan_pemutakhiran')} />
             </View>
           </View>
           <Field fullWidth label="Nama kegiatan" required value={draft.purpose} onChangeText={(value) => update('purpose', value)} placeholder="Contoh: Survei Penyempurnaan Diagram Timbang Nilai Tukar Petani" />
@@ -432,35 +483,68 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
       </Section>
       </View>
 
-      <Section number="03" title="Rincian kegiatan" description="Tambahkan satu rincian untuk setiap kegiatan atau rentang waktu.">
-          {draft.activities.map((activity, index) => <View key={activity.id} style={[styles.activityCard, smallPhone && styles.activityCardSmallPhone]}>
-          <View style={styles.activityHead}><View style={styles.activityNumber}><Text style={styles.activityNumberText}>{String(index + 1).padStart(2, '0')}</Text></View><View style={{ flex: 1 }}><Text style={styles.activityTitle}>Kegiatan {index + 1}</Text><Text style={styles.activitySubtitle}>Tanggal dan rentang waktu dapat berbeda pada setiap kegiatan.</Text></View></View>
-          <View style={styles.activityActions}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Pindahkan kegiatan ${index + 1} ke atas`} accessibilityHint="Mengubah urutan rincian kegiatan." disabled={index === 0} onPress={() => moveActivity(activity.id, -1)} style={[styles.activityActionButton, index === 0 && styles.activityActionDisabled]}><Text style={styles.activityArrow}>↑</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Pindahkan kegiatan ${index + 1} ke bawah`} accessibilityHint="Mengubah urutan rincian kegiatan." disabled={index === draft.activities.length - 1} onPress={() => moveActivity(activity.id, 1)} style={[styles.activityActionButton, index === draft.activities.length - 1 && styles.activityActionDisabled]}><Text style={styles.activityArrow}>↓</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Duplikasi kegiatan ${index + 1}`} onPress={() => duplicateActivity(activity.id)} style={[styles.activityActionButton, styles.activityDuplicateButton]}><Text style={styles.activityDuplicateText}>Duplikasi</Text></Pressable>
-            {draft.activities.length > 1 && <Pressable accessibilityRole="button" accessibilityLabel={`Hapus kegiatan ${index + 1}`} onPress={() => update('activities', draft.activities.filter((item) => item.id !== activity.id))} style={[styles.activityActionButton, styles.activityDeleteButton]}><Text style={styles.activityDeleteText}>Hapus</Text></Pressable>}
-          </View>
-          <View style={styles.formGrid}>
-            <Field label="Tanggal kegiatan" required dateFormat="report" value={activity.date} onChangeText={(value) => updateActivity(activity.id, 'date', value)} isDateMarked={isCalendarDateMarked} hint="Pilih tanggal dari kalender." />
-            <View style={[styles.timePair, wide && styles.timePairWide, compact && styles.pairColumn]}><Field label="Mulai" required timePicker value={activity.startTime} onChangeText={(value) => updateActivity(activity.id, 'startTime', value)} /><Field label="Selesai" required timePicker value={activity.endTime} onChangeText={(value) => updateActivity(activity.id, 'endTime', value)} /></View>
-            <ActivityDescriptionField
-              draft={draft}
-              activity={activity}
-              index={index}
-              compact={compact}
-              onChangeText={(value) => updateActivity(activity.id, 'description', value)}
-              onOptionChange={(value) => selectActivityDescriptionOption(activity.id, value)}
-              onToggleEdit={() => toggleActivityDescriptionEditing(activity)}
-            />
-            <Field label="Permasalahan" value={activity.problem} onChangeText={(value) => updateActivity(activity.id, 'problem', value)} placeholder="Kosongkan bila tidak ada; dokumen akan menampilkan -" multiline />
-            <Field label="Solusi" value={activity.solution} onChangeText={(value) => updateActivity(activity.id, 'solution', value)} placeholder="Kosongkan bila tidak ada; dokumen akan menampilkan -" multiline />
-          </View>
-        </View>)}
-        <Pressable style={styles.addActivity} onPress={() => update('activities', [...draft.activities, newActivity(draft.tripStart, nextActivityTemplate(draft.activities))])}><Text style={styles.addText}>Tambah rincian kegiatan</Text></Pressable>
-      </Section>
+      {activityGroups.map((group, groupIndex) => {
+        const groupActivityIds = group.activities.map((activity) => activity.id);
+        const groupDate = group.activities[0]?.date ?? '';
+        return <Section
+          key={group.dateKey}
+          number={String(3 + groupIndex).padStart(2, '0')}
+          title={`Rincian kegiatan${group.dateLabel ? ` · ${group.dateLabel}` : ''}`}
+          description="Semua kegiatan pada tanggal ini berada dalam satu blok."
+        >
+          <Field
+            fullWidth
+            label="Tanggal blok kegiatan"
+            required
+            dateFormat="report"
+            disabled={duration === 1}
+            value={duration === 1 ? formatDate(groupDate || draft.tripStart) : groupDate}
+            onChangeText={(value) => updateActivityGroupDate(groupActivityIds, value)}
+            isDateMarked={isCalendarDateMarked}
+            hint={duration === 1
+              ? 'Otomatis mengikuti tanggal mulai perjadin.'
+              : duration && duration > 1
+                ? 'Mengubah tanggal akan memindahkan semua kegiatan dalam blok ini.'
+                : 'Isi periode perjadin untuk mengatur blok tanggal otomatis.'}
+          />
+          {group.activities.map((activity, groupActivityIndex) => {
+            const activityIndex = draft.activities.findIndex((item) => item.id === activity.id);
+            const canDelete = group.activities.length > 1 || (activityGroups.length === 1 && draft.activities.length > 1);
+            return <View key={activity.id} style={[styles.activityCard, smallPhone && styles.activityCardSmallPhone]}>
+              <View style={styles.activityHead}>
+                <View style={styles.activityNumber}><Text style={styles.activityNumberText}>{String(groupActivityIndex + 1).padStart(2, '0')}</Text></View>
+                <View style={styles.activityHeading}>
+                  <Text style={styles.activityTitle}>Kegiatan {groupActivityIndex + 1}</Text>
+                  {!smallPhone && <Text style={styles.activitySubtitle}>Rincian kegiatan pada {group.dateLabel || 'tanggal yang dipilih'}.</Text>}
+                </View>
+                <View style={[styles.activityActions, smallPhone && styles.activityActionsSmallPhone]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Pindahkan kegiatan ${groupActivityIndex + 1} ke atas`} accessibilityHint="Mengubah urutan kegiatan pada tanggal ini." disabled={groupActivityIndex === 0} onPress={() => moveActivity(activity.id, -1, groupActivityIds)} style={[styles.activityActionButton, styles.activityActionButtonInline, smallPhone && styles.activityActionButtonSmallPhone, groupActivityIndex === 0 && styles.activityActionDisabled]}><Text style={styles.activityArrow}>↑</Text></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Pindahkan kegiatan ${groupActivityIndex + 1} ke bawah`} accessibilityHint="Mengubah urutan kegiatan pada tanggal ini." disabled={groupActivityIndex === group.activities.length - 1} onPress={() => moveActivity(activity.id, 1, groupActivityIds)} style={[styles.activityActionButton, styles.activityActionButtonInline, smallPhone && styles.activityActionButtonSmallPhone, groupActivityIndex === group.activities.length - 1 && styles.activityActionDisabled]}><Text style={styles.activityArrow}>↓</Text></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Duplikasi kegiatan ${groupActivityIndex + 1}`} onPress={() => duplicateActivity(activity.id)} style={[styles.activityActionButton, styles.activityDuplicateButton, styles.activityActionButtonInline, smallPhone && styles.activityDuplicateButtonSmallPhone]}><Text style={[styles.activityDuplicateText, smallPhone && styles.activityIconSmallPhone]}>{smallPhone ? '⧉' : 'Duplikasi'}</Text></Pressable>
+                  {canDelete && <Pressable accessibilityRole="button" accessibilityLabel={`Hapus kegiatan ${groupActivityIndex + 1}`} onPress={() => update('activities', draft.activities.filter((item) => item.id !== activity.id))} style={[styles.activityActionButton, styles.activityDeleteButton, styles.activityActionButtonInline, smallPhone && styles.activityDeleteButtonSmallPhone]}><Text style={[styles.activityDeleteText, smallPhone && styles.activityIconSmallPhone]}>{smallPhone ? '×' : 'Hapus'}</Text></Pressable>}
+                </View>
+              </View>
+              <View style={styles.formGrid}>
+                <View style={[styles.timePair, wide && styles.timePairWide, compact && styles.pairColumn]}><Field label="Mulai" required timePicker value={activity.startTime} onChangeText={(value) => updateActivity(activity.id, 'startTime', value)} /><Field label="Selesai" required timePicker value={activity.endTime} onChangeText={(value) => updateActivity(activity.id, 'endTime', value)} /></View>
+                <ActivityDescriptionField
+                  draft={draft}
+                  activity={activity}
+                  index={activityIndex}
+                  compact={compact}
+                  onChangeText={(value) => updateActivity(activity.id, 'description', value)}
+                  onOptionChange={(value) => selectActivityDescriptionOption(activity.id, value)}
+                  onToggleEdit={() => toggleActivityDescriptionEditing(activity)}
+                />
+                <Field label="Permasalahan" value={activity.problem} onChangeText={(value) => updateActivity(activity.id, 'problem', value)} placeholder="Kosongkan bila tidak ada; dokumen akan menampilkan -" multiline />
+                <Field label="Solusi" value={activity.solution} onChangeText={(value) => updateActivity(activity.id, 'solution', value)} placeholder="Kosongkan bila tidak ada; dokumen akan menampilkan -" multiline />
+              </View>
+            </View>;
+          })}
+          <Pressable accessibilityRole="button" style={styles.addActivity} onPress={() => addActivityToGroup(groupDate)}><Text style={styles.addText}>Tambah kegiatan pada tanggal ini</Text></Pressable>
+        </Section>;
+      })}
 
-      <Section number="04" title="Pembuatan dan tanda tangan" description="Tempat diisi manual. Identitas tanda tangan mengikuti pegawai pada laporan.">
+      <Section number={signatureSectionNumber} title="Pembuatan dan tanda tangan" description="Tempat diisi manual. Identitas tanda tangan mengikuti pegawai pada laporan.">
         <View style={styles.formGrid}>
           <Field label="Tanggal pembuatan laporan" required dateFormat="report" value={draft.reportDate} onChangeText={(value) => update('reportDate', value)} isDateMarked={isCalendarDateMarked} hint="Pilih tanggal dari kalender." />
           <Field label="Tempat pembuatan laporan" required value={draft.place} onChangeText={(value) => update('place', value)} placeholder="Contoh: Bangko" hint="Diisi setiap kali membuat laporan." />
@@ -468,7 +552,7 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
         <View style={styles.signaturePreview}><Text style={styles.signatureLabel}>TANDA TANGAN PADA DOKUMEN</Text><Text style={styles.signatureName}>{draft.employeeName || 'Nama pegawai'}</Text><Text style={styles.signatureNip}>NIP. {draft.nip || '-'}</Text></View>
       </Section>
 
-      <Section number="05" title="Dokumentasi pengawasan" description="Foto opsional muncul setelah penandatanganan pada ekspor PDF dan Word.">
+      <Section number={documentationSectionNumber} title="Dokumentasi pengawasan" description="Foto opsional muncul setelah penandatanganan pada ekspor PDF dan Word.">
         <View style={styles.photoToolbar}>
           <Text style={styles.photoHint}>{photos.length} dari {maxDocumentationPhotos} foto</Text>
           <Pressable accessibilityRole="button" disabled={processingPhotos || Boolean(exporting) || photos.length >= maxDocumentationPhotos} onPress={() => void chooseDocumentationPhotos()} style={[styles.photoButton, (processingPhotos || Boolean(exporting) || photos.length >= maxDocumentationPhotos) && styles.photoButtonDisabled]}>
@@ -535,16 +619,14 @@ function ActivityDescriptionField({ draft, activity, index, compact, onChangeTex
   onToggleEdit: () => void;
 }) {
   const description = reportActivityDescription(draft, activity);
-  const options = getActivityDescriptionOptions(activity);
+  const options = activity.descriptionManual ? [] : getActivityDescriptionOptions(activity, draft.purpose);
   const template = activity.descriptionTemplate ?? (index === 0 ? 'destination' : 'custom');
   const editable = Boolean(activity.descriptionEditable);
-  const toggleLabel = !editable
-    ? 'Edit manual'
-    : template === 'destination'
-      ? 'Gunakan tujuan'
-      : template === 'ishoma'
-        ? 'Gunakan Ishoma'
-        : template === 'custom' ? 'Kunci uraian' : 'Gunakan pilihan';
+  const toggleLabel = editable
+    ? 'Simpan uraian'
+    : activity.descriptionManual && template !== 'custom'
+      ? 'Gunakan pilihan'
+      : 'Edit manual';
 
   return <View style={[styles.field, styles.activityTypeField, styles.activityDescriptionField]}>
     <View style={styles.activityDescriptionHeader}>
@@ -573,13 +655,19 @@ function Field({ label, value, onChangeText, placeholder, required, hint, multil
   return <View style={[styles.field, fullWidth && styles.fieldFullWidth]}><Text style={styles.fieldLabel}>{label}{required ? <Text style={styles.required}> *</Text> : null}</Text>{disabled ? <View style={[styles.input, styles.inputDisabled, multiline && styles.textArea]}><Text style={{ color: value ? colors.inkSoft : colors.mutedSoft, fontSize: 14 }}>{value || placeholder || ''}</Text></View> : dateFormat ? <DatePickerField value={value} onChangeText={onChangeText} accessibilityLabel={label} format={dateFormat} isDateMarked={isDateMarked} /> : timePicker ? <TimePickerField value={value} onChangeText={onChangeText} accessibilityLabel={label} /> : <TextInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedSoft} style={[styles.input, multiline && styles.textArea]} multiline={multiline} textAlignVertical={multiline ? 'top' : 'center'} />}{hint ? <Text style={styles.hint}>{hint}</Text> : null}</View>;
 }
 
-function Choice(props: { compact: boolean; active: boolean; title: string; subtitle?: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="radio" accessibilityLabel={props.title} accessibilityState={{ selected: props.active }} onPress={props.onPress} style={[styles.choice, props.compact && styles.choiceCompact, props.active && styles.choiceActive]}><View style={[styles.radio, props.active && styles.radioActive]}>{props.active && <View style={styles.radioDot} />}</View><View style={{ flex: 1 }}><Text style={[styles.choiceTitle, props.active && styles.choiceTitleActive]}>{props.title}</Text>{props.subtitle ? <Text style={styles.choiceSubtitle}>{props.subtitle}</Text> : null}</View></Pressable>;
+function Choice(props: { compact: boolean; active: boolean; title: string; subtitle?: string; onPress: () => void; style?: StyleProp<ViewStyle> }) {
+  return <Pressable accessibilityRole="radio" accessibilityLabel={props.title} accessibilityState={{ selected: props.active }} onPress={props.onPress} style={[styles.choice, props.compact && styles.choiceCompact, props.style, props.active && styles.choiceActive]}><View style={[styles.radio, props.active && styles.radioActive]}>{props.active && <View style={styles.radioDot} />}</View><View style={{ flex: 1 }}><Text style={[styles.choiceTitle, props.active && styles.choiceTitleActive]}>{props.title}</Text>{props.subtitle ? <Text style={styles.choiceSubtitle}>{props.subtitle}</Text> : null}</View></Pressable>;
 }
 
 const activityControlStyles = {
-  activityActions: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, alignItems: 'center' as const, justifyContent: 'flex-end' as const, gap: 6, marginBottom: 12 },
+  activityActions: { flexDirection: 'row' as const, flexWrap: 'nowrap' as const, alignItems: 'center' as const, justifyContent: 'flex-end' as const, gap: 4, marginLeft: 12, flexShrink: 0 },
+  activityActionsSmallPhone: { gap: 3, marginLeft: 10 },
   activityActionButton: { minWidth: 40, minHeight: 40, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, paddingHorizontal: 10, borderWidth: 1, borderColor: colors.blueLine, borderRadius: 9, backgroundColor: colors.surface },
+  activityActionButtonInline: { minWidth: 36, minHeight: 36, paddingHorizontal: 6, borderRadius: 8 },
+  activityActionButtonSmallPhone: { minWidth: 28, minHeight: 30, paddingHorizontal: 3, borderRadius: 7 },
+  activityDuplicateButtonSmallPhone: { minWidth: 28 },
+  activityDeleteButtonSmallPhone: { minWidth: 28 },
+  activityIconSmallPhone: { fontSize: 16, lineHeight: 18, textAlign: 'center' as const },
   activityActionDisabled: { opacity: 0.42 },
   activityArrow: { color: colors.blueDeep, fontSize: 17, fontWeight: '700' as const },
   activityDuplicateButton: { minWidth: 84, backgroundColor: colors.blueSoft },
@@ -601,11 +689,11 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.page, ...(Platform.OS === 'web' ? pageBackground : {}) }, content: { width: '100%', maxWidth: 1240, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 22, paddingBottom: 52 }, contentSmallPhone: { paddingHorizontal: 12, paddingTop: 16, paddingBottom: 32 }, wideContent: { paddingHorizontal: 28, paddingTop: 30 },
   topRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', marginBottom: 17, gap: 8 }, backButton: { minHeight: 44, justifyContent: 'center', paddingRight: 8 }, backText: { color: colors.blueDeep, fontSize: 13, fontWeight: '500' }, navigationBackButton: { minHeight: 44, justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingHorizontal: 14 }, navigationBackText: { color: colors.danger, fontWeight: '500', fontSize: 13 }, saveState: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.warningSoft, borderRadius: 4 }, saveStateDone: { backgroundColor: colors.successSoft }, saveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.warning }, saveDotDone: { backgroundColor: colors.accent }, saveStateText: { color: colors.muted, fontSize: 11 },
   titleBlock: { marginBottom: 18, padding: 18, backgroundColor: colors.blueDeep, borderWidth: 2, borderColor: colors.blue, borderLeftWidth: 6, borderLeftColor: colors.accentBright, borderRadius: 15, ...shadows.raised }, kicker: { color: colors.accentBright, fontSize: 12, fontWeight: '700', letterSpacing: 0.3 }, title: { color: colors.surface, fontSize: 30, lineHeight: 36, fontWeight: '700', marginTop: 5 }, subtitle: { color: '#E7EEFF', fontSize: 14, lineHeight: 20, marginTop: 5 }, infoStrip: { flexDirection: 'row', gap: 9, alignItems: 'center', backgroundColor: colors.blueSoft, borderColor: colors.blueLine, borderWidth: 1, borderRadius: 8, padding: 11, marginBottom: 15 }, infoIcon: { width: 20, height: 20, borderRadius: 7, backgroundColor: colors.blueLine, alignItems: 'center', justifyContent: 'center' }, infoIconText: { color: colors.blueDeep, fontSize: 12, fontWeight: '600' }, infoText: { flex: 1, color: colors.muted, fontSize: 11, lineHeight: 14 },
-  section: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 4, borderRadius: 16, marginBottom: 14, overflow: 'hidden', ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) }, sectionWeb: { backgroundColor: 'rgba(255,255,255,0.82)', borderColor: 'rgba(255,255,255,0.94)', borderWidth: 1, borderLeftWidth: 4, borderRadius: 14, backdropFilter: 'blur(9px)', boxShadow: '0 9px 24px rgba(30,58,100,0.075), inset 0 1px 0 rgba(255,255,255,0.92)' }, sectionHeader: { flexDirection: 'row', gap: 11, alignItems: 'center', paddingHorizontal: 18, paddingTop: 17, paddingBottom: 15, backgroundColor: colors.blueSoft, borderBottomWidth: 1, borderBottomColor: colors.blueLine }, sectionHeaderWeb: { backgroundColor: 'rgba(239,246,255,0.84)', paddingTop: 16, paddingBottom: 14 }, sectionNumber: { width: 29, height: 29, borderRadius: 4, backgroundColor: colors.blueLine, alignItems: 'center', justifyContent: 'center' }, sectionNumberText: { color: colors.blueDeep, fontSize: 12, fontWeight: '700' }, sectionTitle: { color: colors.inkSoft, fontSize: 16, fontWeight: '600' }, sectionDescription: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 4 }, sectionBody: { borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 20 }, sectionHeaderSmallPhone: { gap: 9, paddingHorizontal: 13, paddingTop: 14, paddingBottom: 13 }, sectionBodySmallPhone: { paddingHorizontal: 13, paddingTop: 14, paddingBottom: 16 },
+  section: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 4, borderRadius: 16, marginBottom: 14, overflow: 'hidden', ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) }, sectionWeb: { backgroundColor: 'rgba(247,252,252,0.7)', borderColor: 'rgba(255,255,255,0.94)', borderWidth: 1, borderLeftWidth: 4, borderRadius: 14, backdropFilter: 'blur(20px) saturate(155%)', boxShadow: '0 9px 24px rgba(14,76,67,0.075), inset 0 1px 0 rgba(255,255,255,0.92)' }, sectionHeader: { flexDirection: 'row', gap: 11, alignItems: 'center', paddingHorizontal: 18, paddingTop: 17, paddingBottom: 15, backgroundColor: colors.blueSoft, borderBottomWidth: 1, borderBottomColor: colors.blueLine }, sectionHeaderWeb: { backgroundColor: 'rgba(230,245,243,0.82)', paddingTop: 16, paddingBottom: 14 }, sectionNumber: { width: 29, height: 29, borderRadius: 4, backgroundColor: colors.blueLine, alignItems: 'center', justifyContent: 'center' }, sectionNumberText: { color: colors.blueDeep, fontSize: 12, fontWeight: '700' }, sectionTitle: { color: colors.inkSoft, fontSize: 16, fontWeight: '600' }, sectionDescription: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 4 }, sectionBody: { borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 20 }, sectionHeaderSmallPhone: { gap: 9, paddingHorizontal: 13, paddingTop: 14, paddingBottom: 13 }, sectionBodySmallPhone: { paddingHorizontal: 13, paddingTop: 14, paddingBottom: 16 },
   editorOverviewGrid: { flexDirection: 'column', gap: 0 }, editorOverviewGridWide: { flexDirection: 'column', alignItems: 'stretch', gap: 14 }, identitySectionWide: { width: '100%', minWidth: 0 }, tripSectionWide: { width: '100%', minWidth: 0 },
-  choiceRow: { flexDirection: 'row', gap: 9, marginBottom: 12 }, choiceColumn: { flexDirection: 'column' }, choice: { minHeight: 52, flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 10, flexDirection: 'row', gap: 9, alignItems: 'center' }, choiceCompact: { flex: 0, width: '100%' }, choiceActive: { borderColor: colors.blue, backgroundColor: colors.blueSoft }, radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 1.5, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }, radioActive: { borderColor: colors.blue }, radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.blue }, choiceTitle: { color: colors.muted, fontSize: 12, fontWeight: '500' }, choiceTitleActive: { color: colors.blue }, choiceSubtitle: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 }, inlineNote: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.surfaceMuted, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 4, marginBottom: 11 }, inlineNoteText: { color: colors.muted, fontSize: 11, flex: 1 }, inlineLinkTouch: { minHeight: 44, justifyContent: 'center', paddingLeft: 10 }, inlineLink: { color: colors.blue, fontWeight: '500', fontSize: 11 },
+  choiceRow: { flexDirection: 'row', gap: 9, marginBottom: 12 }, activityTypeChoiceRow: { flexWrap: 'wrap' }, activityTypeChoice: { flex: 0, flexBasis: '48%' }, choiceColumn: { flexDirection: 'column' }, choice: { minHeight: 52, flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 10, flexDirection: 'row', gap: 9, alignItems: 'center' }, choiceCompact: { flex: 0, width: '100%' }, choiceActive: { borderColor: colors.blue, backgroundColor: colors.blueSoft }, radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 1.5, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }, radioActive: { borderColor: colors.blue }, radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.blue }, choiceTitle: { color: colors.muted, fontSize: 12, fontWeight: '500' }, choiceTitleActive: { color: colors.blue }, choiceSubtitle: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 }, inlineNote: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.surfaceMuted, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 4, marginBottom: 11 }, inlineNoteText: { color: colors.muted, fontSize: 11, flex: 1 }, inlineLinkTouch: { minHeight: 44, justifyContent: 'center', paddingLeft: 10 }, inlineLink: { color: colors.blue, fontWeight: '500', fontSize: 11 },
   formGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, field: { flexGrow: 1, flexBasis: '47%', minWidth: 180, marginBottom: 2 }, fieldFullWidth: { flexBasis: '100%', minWidth: 0 }, activityTypeField: { flexBasis: '100%', minWidth: 0 }, formPeriodGroup: { flexGrow: 1, flexBasis: '100%', minWidth: 0 }, formPeriodBreak: { flexBasis: '100%', height: 0 }, fieldLabel: { color: colors.ink, fontSize: 14, fontWeight: '600', marginBottom: 7 }, required: { color: colors.danger }, input: { minHeight: 50, borderWidth: 1.5, borderColor: colors.line, borderRadius: 11, paddingHorizontal: 13, paddingVertical: 10, color: colors.ink, fontSize: 15, backgroundColor: colors.surface }, inputDisabled: { backgroundColor: colors.surfaceMuted, borderColor: colors.blueLine, color: colors.ink }, textArea: { minHeight: 96, paddingTop: 12 }, hint: { color: colors.muted, fontSize: 11, marginTop: 5, lineHeight: 16 }, datePair: { flexGrow: 1, flexBasis: '100%', flexDirection: 'row', gap: 10 }, pairColumn: { flexDirection: 'column' }, datePairWide: { flexBasis: '100%' }, durationBox: { minWidth: 180, flexGrow: 1, flexBasis: '47%', borderWidth: 1, borderColor: colors.blueLine, borderRadius: 9, backgroundColor: colors.blueSoft, padding: 10, justifyContent: 'center' }, durationLabel: { color: colors.muted, fontSize: 10, fontWeight: '500' }, durationValue: { color: colors.blueDeep, fontSize: 13, fontWeight: '600', marginTop: 3 }, durationHint: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 },
-  activityCard: { borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 4, borderLeftColor: colors.blueLine, borderRadius: 15, padding: 16, marginBottom: 14, backgroundColor: colors.surface, ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) }, activityCardSmallPhone: { padding: 11, borderRadius: 12 }, activityHead: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 11 }, activityNumber: { width: 27, height: 27, borderRadius: 4, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' }, activityNumberText: { color: colors.blueDeep, fontSize: 11, fontWeight: '600' }, activityTitle: { color: colors.inkSoft, fontSize: 12, fontWeight: '500' }, activitySubtitle: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 }, removeActivity: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }, removeText: { color: colors.danger, fontSize: 11, fontWeight: '500' }, timePair: { flexDirection: 'row', gap: 8, flexGrow: 1, flexBasis: '100%' }, timePairWide: { flexBasis: '100%' }, addActivity: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderColor: colors.accent }, addText: { color: colors.accent, fontSize: 14, fontWeight: '500' },
+  activityCard: { borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 4, borderLeftColor: colors.blueLine, borderRadius: 15, padding: 16, marginBottom: 14, backgroundColor: colors.surface, ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) }, activityCardSmallPhone: { padding: 11, borderRadius: 12 }, activityHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 11 }, activityNumber: { width: 27, height: 27, borderRadius: 4, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' }, activityNumberText: { color: colors.blueDeep, fontSize: 11, fontWeight: '600' }, activityHeading: { flex: 1, minWidth: 0 }, activityTitle: { color: colors.inkSoft, fontSize: 12, fontWeight: '500' }, activitySubtitle: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 }, removeActivity: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }, removeText: { color: colors.danger, fontSize: 11, fontWeight: '500' }, timePair: { flexDirection: 'row', gap: 8, flexGrow: 1, flexBasis: '100%' }, timePairWide: { flexBasis: '100%' }, addActivity: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderColor: colors.accent }, addText: { color: colors.accent, fontSize: 14, fontWeight: '500' },
   signaturePreview: { marginTop: 13, backgroundColor: colors.surfaceMuted, borderRadius: 8, padding: 11 }, signatureLabel: { color: colors.mutedSoft, fontSize: 10, fontWeight: '600', letterSpacing: 0.7 }, signatureName: { color: colors.inkSoft, fontSize: 12, fontWeight: '500', marginTop: 6 }, signatureNip: { color: colors.mutedSoft, fontSize: 11, marginTop: 3 },
   photoToolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },

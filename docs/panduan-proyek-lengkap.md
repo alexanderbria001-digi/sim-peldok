@@ -49,8 +49,8 @@ Tidak ada server API SIMPEL-DOK, Cloud Run, Firebase Admin SDK, service account,
 
 | Peran | Kemampuan |
 |---|---|
-| Pegawai | Mendaftar, memverifikasi email, menunggu aktivasi, mengelola profil, membuat/mengubah draft sendiri, menghapus draft dari daftar kerja (disimpan untuk admin), mengekspor laporan lengkap, meminta pemulihan draft tersembunyi, dan meninjau konfliknya. |
-| Admin | Semua kemampuan pegawai untuk akunnya sendiri; melihat draft pegawai; membuat, mengaktifkan, dan menonaktifkan akun; mengirim tautan reset; mengubah, mengekspor, memulihkan, dan menghapus draft; melihat audit; mengelola kalender hari libur. Catatan rencana kerja mengikuti akun masing-masing, termasuk akun admin. |
+| Pegawai | Mendaftar, memverifikasi email lalu langsung menggunakan akun, mengelola profil, membuat/mengubah draft sendiri, menghapus draft dari daftar kerja (disimpan untuk admin), mengekspor laporan lengkap, meminta pemulihan draft tersembunyi, dan meninjau konfliknya. |
+| Admin | Semua kemampuan pegawai untuk akunnya sendiri; melihat draft pegawai; membuat, mengaktifkan kembali, dan menonaktifkan akun; mengirim tautan reset; mengubah, mengekspor, memulihkan, dan menghapus draft; melihat audit; mengelola kalender hari libur. Catatan rencana kerja mengikuti akun masing-masing, termasuk akun admin. |
 
 Akun pembuat draft tetap berbeda dari pegawai yang identitasnya tercantum di laporan. Nama, NIP, dan jabatan dokumen dapat diisi manual. Admin dapat membantu draft pegawai; aktor dan perannya tercatat pada versi dan audit.
 
@@ -60,7 +60,7 @@ Akun pembuat draft tetap berbeda dari pegawai yang identitasnya tercantum di lap
 
 1. Pegawai dapat mendaftar sendiri dengan mengisi username unik, email pemulihan, nama lengkap, NIP, jabatan, dan kata sandi. Semua kolom wajib diisi; pegawai yang tidak memiliki NIP harus mengetik `-`.
 2. Admin juga dapat membuat akun pegawai dari aplikasi.
-3. Email harus diverifikasi; akun mandiri menunggu aktivasi admin setelah verifikasi.
+3. Pegawai dapat langsung masuk setelah email diverifikasi. Aktivasi tidak lagi memerlukan persetujuan admin; admin tetap dapat menonaktifkan akun dan mengaktifkannya kembali.
 4. Kata sandi minimal 12 karakter. Firebase Authentication menangani kata sandi; Firestore tidak menyimpannya.
 5. Login langsung memakai email dan kata sandi. Username tetap unik sebagai identitas akun, tetapi tidak dipakai untuk login agar aplikasi tidak perlu membuka pencarian username-ke-email.
 6. Pengguna dapat meminta reset dengan email; admin dapat mengirim ulang reset dari pengelolaan akun.
@@ -408,7 +408,7 @@ Scaling ditentukan oleh hasil pilot dan pengukuran. Firebase mengurangi kebutuha
 
 - Pisahkan project Firebase development dan production.
 - Pasang rules sebelum memberi akses akun pegawai.
-- Uji alur Firebase Auth: pendaftaran, verifikasi, aktivasi admin, reset mandiri, reset admin, dan penonaktifan.
+- Uji alur Firebase Auth: pendaftaran, verifikasi dengan aktivasi otomatis, reset mandiri, reset admin, penonaktifan admin, dan pengaktifan kembali.
 - Uji web/Android online-offline, penyimpanan SQLite, sinkronisasi dua perangkat, konflik, tenggat, audit, dan semua ekspor.
 - Uji templat email, domain production, authorized domains, serta tautan `/auth-action`.
 - Siapkan backup Firestore dan lakukan latihan pemulihan sebelum data operasional disimpan. Tinjau biaya backup sebelum mengaktifkannya.

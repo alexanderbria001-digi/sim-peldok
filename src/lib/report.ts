@@ -1,18 +1,20 @@
 export type Activity = {
   id: string;
   date: string;
+  dateAuto?: boolean;
   startTime: string;
   endTime: string;
   description: string;
   descriptionTemplate?: ActivityDescriptionTemplate;
   descriptionOption?: ActivityDescriptionOption;
   descriptionEditable?: boolean;
+  descriptionManual?: boolean;
   problem: string;
   solution: string;
 };
 
 export type ActivityDescriptionTemplate = 'destination' | 'accompaniment' | 'ishoma' | 'resumption' | 'return' | 'custom';
-export type ActivityDescriptionOption = 'default' | 'evaluation' | 'return_home' | 'custom';
+export type ActivityDescriptionOption = 'default' | 'evaluation' | 'updating' | 'supervised_updating' | 'return_home' | 'custom';
 export type ActivityDescriptionOptionItem = { value: ActivityDescriptionOption; label: string };
 
 export type ActivityDateGroup = {
@@ -22,7 +24,7 @@ export type ActivityDateGroup = {
 };
 
 export type DestinationType = 'desa' | 'kelurahan';
-export type TripActivityType = 'pengawasan_pencacahan' | 'pencacahan';
+export type TripActivityType = 'pengawasan_pencacahan' | 'pencacahan' | 'pemutakhiran' | 'pengawasan_pemutakhiran';
 export type PdfOrientation = 'landscape' | 'portrait';
 
 export type DocumentationPhoto = {
@@ -88,17 +90,19 @@ export type ReportWorkbookLayout = {
 
 export const blankProfile: EmployeeProfile = { name: '', nip: '', position: '' };
 
-export function newActivity(date = '', descriptionTemplate: ActivityDescriptionTemplate = 'custom'): Activity {
+export function newActivity(date = '', descriptionTemplate: ActivityDescriptionTemplate = 'custom', dateAuto = !date): Activity {
   const defaultOption = activityOptionsForTemplate(descriptionTemplate)[0];
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     date,
+    dateAuto,
     startTime: '',
     endTime: '',
     description: descriptionTemplate === 'ishoma' ? 'Ishoma' : defaultOption?.label ?? '',
     descriptionTemplate,
     descriptionOption: 'default',
     descriptionEditable: false,
+    descriptionManual: false,
     problem: '',
     solution: '',
   };
@@ -201,6 +205,8 @@ export function formatDate(input: string | undefined | null): string {
 export function tripActivityTypeLabel(type: TripActivityType | '' | undefined): string {
   if (type === 'pengawasan_pencacahan') return 'Pengawasan Pencacahan';
   if (type === 'pencacahan') return 'Pencacahan';
+  if (type === 'pemutakhiran') return 'Pemutakhiran';
+  if (type === 'pengawasan_pemutakhiran') return 'Pengawasan Pemutakhiran';
   return '';
 }
 
@@ -217,11 +223,19 @@ export function formatTripPurpose(report: Pick<ReportDraft, 'activityType' | 'pu
   return `Melaksanakan ${[activityType, activityName].filter(Boolean).join(' ')}${period}`;
 }
 
-function activityOptionsForTemplate(template?: ActivityDescriptionTemplate): ActivityDescriptionOptionItem[] {
+function activityOptionsForTemplate(template?: ActivityDescriptionTemplate, activityName = ''): ActivityDescriptionOptionItem[] {
   if (template === 'accompaniment' || template === 'resumption') {
-    const defaultLabel = template === 'accompaniment' ? 'Melakukan pendampingan pencacahan' : 'Melanjutkan pendampingan pencacahan';
+    if (template === 'accompaniment') {
+      const name = activityName.trim() || 'nama_kegiatan';
+      return [
+        { value: 'default', label: `Melakukan pencacahan ${name}` },
+        { value: 'evaluation', label: `Melakukan pengawasan pencacahan ${name}` },
+        { value: 'updating', label: `Melakukan pemutakhiran ${name}` },
+        { value: 'supervised_updating', label: `Melakukan pengawasan pemutakhiran ${name}` },
+      ];
+    }
     return [
-      { value: 'default', label: defaultLabel },
+      { value: 'default', label: 'Melanjutkan pendampingan pencacahan' },
       { value: 'evaluation', label: 'Evaluasi pencacahan' },
     ];
   }
@@ -234,8 +248,8 @@ function activityOptionsForTemplate(template?: ActivityDescriptionTemplate): Act
   return [];
 }
 
-export function getActivityDescriptionOptions(activity: Activity): ActivityDescriptionOptionItem[] {
-  return activityOptionsForTemplate(activity.descriptionTemplate);
+export function getActivityDescriptionOptions(activity: Activity, activityName = ''): ActivityDescriptionOptionItem[] {
+  return activityOptionsForTemplate(activity.descriptionTemplate, activityName);
 }
 
 export function normalizeActivityTemplates(report: ReportDraft): ReportDraft {
@@ -246,6 +260,7 @@ export function normalizeActivityTemplates(report: ReportDraft): ReportDraft {
         ...activity,
         descriptionOption: activity.descriptionOption ?? 'default',
         descriptionEditable: activity.descriptionEditable ?? false,
+        descriptionManual: activity.descriptionManual ?? Boolean(activity.descriptionEditable),
       })),
     };
   }
@@ -257,7 +272,7 @@ export function normalizeActivityTemplates(report: ReportDraft): ReportDraft {
     const template = activity.descriptionTemplate && activity.descriptionTemplate !== 'custom'
       ? activity.descriptionTemplate
       : positionalTemplate;
-    const options = activityOptionsForTemplate(template);
+    const options = activityOptionsForTemplate(template, report.purpose);
     const matchingOption = options.find((option) => option.label === activity.description.trim());
     const selectedOption = activity.description.trim()
       ? matchingOption?.value ?? 'custom'
@@ -275,9 +290,10 @@ export function normalizeActivityTemplates(report: ReportDraft): ReportDraft {
     return {
       ...activity,
       descriptionTemplate: template,
-      description: template === 'destination' && !preserveCompletedText && !activity.descriptionEditable ? '' : description,
+      description: template === 'destination' && !preserveCompletedText && !activity.descriptionEditable && !activity.descriptionManual ? '' : description,
       descriptionOption: selectedOption,
       descriptionEditable: activity.descriptionEditable ?? false,
+      descriptionManual: activity.descriptionManual ?? Boolean(activity.descriptionEditable),
     };
   });
   return { ...report, activityTemplateVersion: 1, activities };
@@ -290,11 +306,11 @@ export function nextActivityTemplate(activities: Activity[]): ActivityDescriptio
 }
 
 export function reportActivityDescription(
-  report: Pick<ReportDraft, 'activities' | 'villageType' | 'village' | 'district'>,
+  report: Pick<ReportDraft, 'activities' | 'villageType' | 'village' | 'district' | 'purpose'>,
   activity: Activity,
 ): string {
   const template = activity.descriptionTemplate ?? (report.activities[0]?.id === activity.id ? 'destination' : 'custom');
-  if (activity.descriptionEditable || template === 'custom') return activity.description;
+  if (activity.descriptionEditable || activity.descriptionManual || template === 'custom') return activity.description;
   if (template === 'destination') {
     if (activity.description.trim()) return activity.description;
     const villageType = destinationTypeLabel(report.villageType) || 'Desa';
@@ -302,10 +318,13 @@ export function reportActivityDescription(
     const district = report.district.trim() || 'tujuan';
     return `Perjalanan menuju ${villageType} ${village}, Kecamatan ${district}`;
   }
+  const options = activityOptionsForTemplate(template, report.purpose);
+  if (activity.descriptionOption === 'custom') return activity.description;
+  const selectedOption = options.find((option) => option.value === (activity.descriptionOption ?? 'default'));
+  if (selectedOption) return selectedOption.label;
   if (activity.description.trim()) return activity.description;
   if (template === 'ishoma') return 'Ishoma';
-  const options = activityOptionsForTemplate(template);
-  return options.find((option) => option.value === (activity.descriptionOption ?? 'default'))?.label ?? options[0]?.label ?? activity.description;
+  return options[0]?.label ?? activity.description;
 }
 
 export function groupActivitiesByDate(activities: Activity[]): ActivityDateGroup[] {
@@ -332,11 +351,105 @@ function activityTimeLabel(activity: Activity): string {
   return `${activity.startTime || '-'}${activity.startTime || activity.endTime ? ' - ' : ''}${activity.endTime || ''}`;
 }
 
-export function tripDays(report: ReportDraft): number | null {
+export function tripDays(report: Pick<ReportDraft, 'tripStart' | 'tripEnd'>): number | null {
   const start = parseDate(report.tripStart);
   const end = parseDate(report.tripEnd);
   if (!start || !end || end < start) return null;
   return Math.floor((Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) - Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86_400_000) + 1;
+}
+
+function reportDateKey(value: string): string | null {
+  const date = parseDate(value);
+  if (!date) return null;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function reportDateValue(date: Date): string {
+  return `${String(date.getDate()).padStart(2, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${date.getFullYear()}`;
+}
+
+export function tripDateValues(report: Pick<ReportDraft, 'tripStart' | 'tripEnd'>): string[] {
+  const start = parseDate(report.tripStart);
+  const days = tripDays(report);
+  if (!start || !days) return [];
+  return Array.from({ length: days }, (_, index) => reportDateValue(
+    new Date(start.getFullYear(), start.getMonth(), start.getDate() + index, 12),
+  ));
+}
+
+export function suggestedActivityDate(report: Pick<ReportDraft, 'tripStart' | 'tripEnd' | 'activities'>): string {
+  const dates = tripDateValues(report);
+  if (!dates.length) return report.tripStart;
+  const counts = new Map(dates.map((date) => [reportDateKey(date)!, 0]));
+  report.activities.forEach((activity) => {
+    const key = reportDateKey(activity.date);
+    if (key && counts.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
+  });
+  return dates.reduce((leastUsed, date) => {
+    const leastCount = counts.get(reportDateKey(leastUsed)!) ?? 0;
+    const dateCount = counts.get(reportDateKey(date)!) ?? 0;
+    return dateCount < leastCount ? date : leastUsed;
+  }, dates[0]);
+}
+
+export function synchronizeActivityDatesWithTrip(report: ReportDraft): ReportDraft {
+  const start = parseDate(report.tripStart);
+  if (!start) return report;
+  const startValue = reportDateValue(start);
+  const end = parseDate(report.tripEnd);
+  if (!end) {
+    return {
+      ...report,
+      activities: report.activities.map((activity) => activity.dateAuto === true || !activity.date
+        ? { ...activity, date: startValue, dateAuto: true }
+        : { ...activity, dateAuto: false }),
+    };
+  }
+  if (end < start) return report;
+
+  const dates = tripDateValues(report);
+  if (dates.length === 1) {
+    return { ...report, activities: report.activities.map((activity) => ({ ...activity, date: startValue, dateAuto: true })) };
+  }
+
+  const startKey = reportDateKey(startValue)!;
+  const endKey = reportDateKey(reportDateValue(end))!;
+  const manualActivities: Activity[] = [];
+  const automaticActivities: Activity[] = [];
+  report.activities.forEach((activity) => {
+    const key = reportDateKey(activity.date);
+    const hasManualDate = activity.dateAuto === false || (activity.dateAuto === undefined && Boolean(activity.date.trim()));
+    if (hasManualDate && key && key >= startKey && key <= endKey) {
+      manualActivities.push({ ...activity, dateAuto: false });
+    } else {
+      automaticActivities.push({ ...activity, dateAuto: true });
+    }
+  });
+
+  const manuallyCoveredDates = new Set(manualActivities.map((activity) => reportDateKey(activity.date)));
+  const uncoveredDates = dates.filter((date) => !manuallyCoveredDates.has(reportDateKey(date)));
+  const templateActivities = [...report.activities];
+  while (automaticActivities.length < uncoveredDates.length) {
+    const addedActivity = newActivity('', nextActivityTemplate(templateActivities), true);
+    automaticActivities.push(addedActivity);
+    templateActivities.push(addedActivity);
+  }
+
+  const automaticCountsByDate = dates.map((date) => manuallyCoveredDates.has(reportDateKey(date)) ? 0 : 1);
+  for (let index = 0; index < automaticActivities.length - uncoveredDates.length; index += 1) {
+    automaticCountsByDate[index % dates.length] += 1;
+  }
+  const scheduledDates = dates.flatMap((date, index) => Array.from({ length: automaticCountsByDate[index] }, () => date));
+  const scheduledAutomatic = automaticActivities.map((activity, index) => ({
+    ...activity,
+    date: scheduledDates[index],
+    dateAuto: true,
+  }));
+  const scheduledById = new Map(scheduledAutomatic.map((activity) => [activity.id, activity]));
+  const manualById = new Map(manualActivities.map((activity) => [activity.id, activity]));
+  const activityOrder = report.activities.map((activity) => manualById.get(activity.id) ?? scheduledById.get(activity.id));
+  const additionalActivities = scheduledAutomatic.filter((activity) => !report.activities.some((current) => current.id === activity.id));
+  return { ...report, activities: [...activityOrder.filter((activity): activity is Activity => Boolean(activity)), ...additionalActivities] };
 }
 
 export function missingRequired(report: ReportDraft): string[] {
@@ -411,7 +524,7 @@ export function outputFilename(report: ReportDraft, extension: 'pdf' | 'xlsx' | 
   return `Perjadin_${safeName}_${endLabel}.${extension}`;
 }
 
-export function reportHtml(report: ReportDraft, options: { scale?: number; includeSignature?: boolean; forceSignaturePageBreak?: boolean; activityOnly?: boolean; throughActivityOnly?: boolean } = {}, preparedLayout?: ReportWorkbookLayout): string {
+export function reportHtml(report: ReportDraft, options: { scale?: number; includeSignature?: boolean; forceSignaturePageBreak?: boolean; activityOnly?: boolean; throughActivityOnly?: boolean; throughSignatureOnly?: boolean } = {}, preparedLayout?: ReportWorkbookLayout): string {
   const scale = Math.min(1, Math.max(0.7, options.scale ?? 1));
   const includeSignature = options.includeSignature !== false;
   const orientation = getPdfOrientation(report);
@@ -485,15 +598,22 @@ export function reportHtml(report: ReportDraft, options: { scale?: number; inclu
   const activityTable = layout.tableHeaderRow >= 0
     ? `<table class="report activity-table"><colgroup>${columnTags}</colgroup><thead><tr>${layout.rows[layout.tableHeaderRow].slice(0, 5).map((value) => `<th class="activity-cell">${cellText(value)}</th>`).join('')}</tr></thead><tbody>${layout.rows.slice(layout.tableHeaderRow + 1, layout.activityEndRow + 1).map((row, offset) => renderRow(row, layout.tableHeaderRow + 1 + offset)).join('')}</tbody></table>`
     : '';
+  const signatureTable = layout.signatureBlockStartRow >= 0
+    ? orientation === 'portrait'
+      ? renderPortraitSignatureTable(layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)
+      : renderTableRows('signature-block', layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)
+    : '';
   const bottomTables = layout.signatureBlockStartRow >= 0
     ? includeSignature
-      ? `${renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)}${orientation === 'portrait' ? renderPortraitSignatureTable(layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1) : renderTableRows('signature-block', layout.signatureBlockStartRow, layout.signatureBlockEndRow + 1)}${renderTableRows('report-bottom', layout.signatureBlockEndRow + 1, layout.rows.length)}`
+      ? `${renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)}${signatureTable}${renderTableRows('report-bottom', layout.signatureBlockEndRow + 1, layout.rows.length)}`
       : renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)
     : renderTableRows('report-bottom', layout.activityEndRow + 1, layout.rows.length);
   const documentContent = options.activityOnly
     ? activityTable
     : options.throughActivityOnly && layout.tableHeaderRow >= 0
       ? `${renderTableRows('report-top', 0, layout.tableHeaderRow)}${activityTable}`
+      : options.throughSignatureOnly && layout.tableHeaderRow >= 0 && layout.signatureBlockStartRow >= 0
+        ? `${renderTableRows('report-top', 0, layout.tableHeaderRow)}${activityTable}${renderTableRows('report-bottom', layout.activityEndRow + 1, layout.signatureBlockStartRow)}${signatureTable}`
     : layout.tableHeaderRow >= 0
       ? `${renderTableRows('report-top', 0, layout.tableHeaderRow)}${activityTable}${bottomTables}`
       : `<table class="report"><colgroup>${columnTags}</colgroup><tbody>${layout.rows.map(renderRow).join('')}</tbody></table>`;

@@ -1,6 +1,6 @@
 import { InteractivePressable as Pressable } from './interactive-pressable';
 import { useMemo, useState } from 'react';
-import { Modal, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { Modal, Platform, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { AppText } from './app-text';
 import { colors, glassSurface, shadows } from '../lib/theme';
 import { parseDate, toIndonesianDate } from '../lib/report';
@@ -58,6 +58,7 @@ export function DatePickerField({ value, onChangeText, accessibilityLabel, forma
   const smallPhone = width < 360;
   const selectedDate = useMemo(() => parsePickerDate(value, format), [format, value]);
   const [open, setOpen] = useState(false);
+  const [hoveredDateKey, setHoveredDateKey] = useState('');
   const [visibleMonth, setVisibleMonth] = useState(() => {
     const initial = selectedDate ?? new Date();
     return new Date(initial.getFullYear(), initial.getMonth(), 1, 12);
@@ -150,6 +151,7 @@ export function DatePickerField({ value, onChangeText, accessibilityLabel, forma
 
           <View style={styles.dayGrid}>
             {days.map((date) => {
+              const dateKey = calendarDateKey(date);
               const inCurrentMonth = date.getMonth() === visibleMonth.getMonth();
               const selected = sameDay(selectedDate, date);
               const isToday = sameDay(today, date);
@@ -161,7 +163,9 @@ export function DatePickerField({ value, onChangeText, accessibilityLabel, forma
                 accessibilityState={{ selected, disabled: !inCurrentMonth }}
                 disabled={!inCurrentMonth}
                 onPress={() => selectDate(date)}
-                style={[styles.dayButton, selected && styles.selectedDay, isToday && !selected && styles.todayDay]}
+                onHoverIn={() => { if (Platform.OS === 'web') setHoveredDateKey(dateKey); }}
+                onHoverOut={() => setHoveredDateKey((key) => key === dateKey ? '' : key)}
+                style={[styles.dayButton, hoveredDateKey === dateKey && !selected && styles.dayButtonHovered, selected && styles.selectedDay, isToday && !selected && styles.todayDay]}
               >
                 <View style={styles.dayContent}>
                   <AppText style={[
@@ -218,6 +222,7 @@ const styles = StyleSheet.create({
   weekday: { width: '14.2857%', paddingVertical: 8, color: colors.muted, fontSize: 11, fontWeight: '500', textAlign: 'center' },
   dayGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   dayButton: { width: '14.2857%', height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  dayButtonHovered: { borderWidth: 1.5, borderColor: colors.accent, backgroundColor: colors.accentSoft },
   dayContent: { alignItems: 'center', justifyContent: 'center', gap: 1 },
   dayText: { color: colors.inkSoft, fontSize: 14, textAlign: 'center' },
   markedDayDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: 'transparent' },

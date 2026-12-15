@@ -1,10 +1,10 @@
 import { InteractivePressable as Pressable } from '../components/interactive-pressable';
 import { colors, glassSurface, pageBackground } from '../lib/theme';
-import { Redirect, usePathname, useRouter } from 'expo-router';
+import { Redirect, useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 import { SQLiteProvider } from 'expo-sqlite';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useEffect, useState } from 'react';
 import { useFonts } from 'expo-font';
 import { AppText as Text } from '../components/app-text';
@@ -14,6 +14,7 @@ import { initializeDatabase } from '../lib/local/sqlite';
 import { firebaseErrorMessage, SessionProvider, useSession } from '../lib/session';
 import { Stack } from '../lib/navigation-stack';
 import { WorkspaceSyncProvider } from '../lib/workspace-sync';
+import { documentTypes, isDocumentKind, type DocumentKind } from '../lib/document-types';
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -69,21 +70,25 @@ function RootNavigator() {
   const insets = useSafeAreaInsets();
   const showToast = useToast();
   const pathname = usePathname();
+  const { type } = useGlobalSearchParams<{ type?: string }>();
   const router = useRouter();
   const [reduceMotion, setReduceMotion] = useState(false);
   const [drawerOpenPath, setDrawerOpenPath] = useState<string | null>(null);
+  const [drawerHandleHovered, setDrawerHandleHovered] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const desktopWeb = Platform.OS === 'web' && width >= 1120;
   const smallViewport = width < 400;
-  const compactNative = Platform.OS !== 'web' && width >= 400 && width < 720;
+  const useBottomNavigation = smallViewport || Platform.OS !== 'web';
+  const useDrawerNavigation = !smallViewport && Platform.OS === 'web';
   const drawerWidth = desktopWeb ? 292 : Math.min(304, Math.max(Math.min(260, width - 48), width * 0.86));
-  const drawerPeek = compactNative ? 32 : 24;
+  const drawerPeek = 14;
   const drawerOpen = drawerOpenPath === pathname;
   const [drawerTranslate] = useState(() => new Animated.Value(-(drawerWidth - drawerPeek)));
   const [scrimOpacity] = useState(() => new Animated.Value(0));
   const publicRoutes = ['/login', '/register', '/verify-email', '/forgot-password', '/reset-password', '/auth-action'];
   const isPublic = publicRoutes.includes(pathname);
   const authEntry = pathname === '/login' || pathname === '/register';
+  const selectedDocumentKind: DocumentKind | null = isDocumentKind(type) ? type : null;
 
   useEffect(() => {
     let active = true;
@@ -125,14 +130,39 @@ function RootNavigator() {
     return () => transition.stop();
   }, [drawerOpen, drawerPeek, drawerTranslate, drawerWidth, reduceMotion, scrimOpacity]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !user || pathname !== '/' || !selectedDocumentKind) return;
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.dismissTo('/documents');
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [pathname, router, selectedDocumentKind, user]);
+
   if (!ready) return <StartupLoading />;
   if (!user && !isPublic) return <Redirect href="/login" />;
-  if (user && authEntry) return <Redirect href={user.role === 'admin' ? '/admin' : '/'} />;
-  if (user?.role !== 'admin' && pathname.startsWith('/admin')) return <Redirect href="/" />;
+  if (user && authEntry) return <Redirect href="/documents" />;
+  if (user?.role !== 'admin' && pathname.startsWith('/admin')) return <Redirect href="/documents" />;
 
   const goTo = (path: '/' | '/calendar' | '/profile' | '/more' | '/conflicts' | '/admin' | '/admin/audit' | '/admin/holidays') => {
     setDrawerOpenPath(null);
-    router.replace(path);
+    if (path === '/' && !selectedDocumentKind) {
+      router.replace('/documents');
+      return;
+    }
+    const destination = selectedDocumentKind ? { pathname: path, params: { type: selectedDocumentKind } } as never : path;
+    if (path === '/' || path === '/calendar') {
+      router.navigate(destination as never);
+      return;
+    }
+    router.replace(destination as never);
+  };
+
+  const goToDocument = (kind: DocumentKind) => {
+    setDrawerOpenPath(null);
+    router.replace({ pathname: '/', params: { type: kind } });
   };
 
   const handleLogout = async () => {
@@ -150,15 +180,19 @@ function RootNavigator() {
   };
 
   return <View style={styles.navigatorRoot}>
-    <View style={[styles.stackViewport, user && !isPublic && compactNative && styles.stackViewportCompactNative]}>
-      <Stack screenOptions={{
-        headerShown: false,
-        contentStyle: Platform.OS === 'web' ? { backgroundColor: colors.page, ...pageBackground } : { backgroundColor: 'transparent' },
-        animation: reduceMotion ? 'none' : 'fade_from_bottom',
+    <View style={styles.stackViewport}>
+      <Stack screenOptions={({ route }) => {
+        return {
+          headerShown: false,
+          contentStyle: Platform.OS === 'web' ? { backgroundColor: colors.page, ...pageBackground } : { backgroundColor: 'transparent' },
+          animation: reduceMotion ? 'none' : 'fade',
+          animationDuration: reduceMotion ? 0 : 180,
+          animationTypeForReplace: 'push',
+        };
       }} />
     </View>
 
-    {user && !isPublic && !smallViewport ? <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.drawerLayer]}>
+    {user && !isPublic && pathname !== '/documents' && useDrawerNavigation ? <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.drawerLayer]}>
       <Animated.View pointerEvents={drawerOpen ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.drawerScrim, { opacity: scrimOpacity }]}>
         <Pressable feedback={false} accessibilityRole="button" accessibilityLabel="Tutup drawer navigasi" onPress={() => setDrawerOpenPath(null)} style={StyleSheet.absoluteFill} />
       </Animated.View>
@@ -170,6 +204,14 @@ function RootNavigator() {
         </View>
         <ScrollView style={styles.drawerItems} contentContainerStyle={styles.drawerItemsContent} showsVerticalScrollIndicator={false}>
           <DrawerMenuItem code="01" label="Ruang kerja" selected={pathname === '/' || pathname.startsWith('/report/')} onPress={() => goTo('/')} />
+          <Text style={styles.drawerSectionLabel}>JENIS DOKUMEN</Text>
+          {documentTypes.map((document) => <DrawerMenuItem
+            key={document.kind}
+            code={document.code}
+            label={document.name}
+            selected={selectedDocumentKind === document.kind && (pathname === '/' || pathname.startsWith('/report/'))}
+            onPress={() => goToDocument(document.kind)}
+          />)}
           <DrawerMenuItem code="02" label="Kalender" selected={pathname === '/calendar'} onPress={() => goTo('/calendar')} />
           <DrawerMenuItem code="03" label="Profil pegawai" selected={pathname === '/profile'} onPress={() => goTo('/profile')} />
           <DrawerMenuItem code="07" label="Menu lainnya" selected={pathname === '/more'} onPress={() => goTo('/more')} />
@@ -194,20 +236,18 @@ function RootNavigator() {
           accessibilityHint="Drawer berada di sisi kiri layar dan tetap terlihat sedikit saat tertutup."
           accessibilityState={{ expanded: drawerOpen }}
           hoverScale={1.006}
-          pressScale={0.99}
+          pressScale={1}
           onPress={() => setDrawerOpenPath(drawerOpen ? null : pathname)}
+          onHoverIn={() => setDrawerHandleHovered(Platform.OS === 'web')}
+          onHoverOut={() => setDrawerHandleHovered(false)}
           android_ripple={{ color: 'rgba(47,111,237,0.14)' }}
-          style={({ pressed }) => [styles.drawerHandle, compactNative && styles.drawerHandleCompactNative, pressed && styles.drawerHandlePressed]}
+          style={({ pressed }) => [styles.drawerHandle, drawerHandleHovered && styles.drawerHandleHovered, pressed && styles.drawerHandlePressed]}
         >
-          <View style={[styles.drawerHandleIcon, compactNative && styles.drawerHandleIconCompactNative]}>
-            <View style={styles.drawerHandleRail} />
-            <Text style={styles.drawerHandleArrow}>{drawerOpen ? '‹' : '›'}</Text>
-          </View>
-          {!compactNative ? <Text style={styles.drawerHandleLabel}>{drawerOpen ? 'TUTUP' : 'MENU'}</Text> : null}
+          <Text style={styles.drawerHandleArrow}>{drawerOpen ? '‹' : '›'}</Text>
         </Pressable>
       </Animated.View>
     </View> : null}
-    {user && !isPublic && smallViewport ? <View style={[styles.bottomNavigation, { paddingBottom: Math.max(6, insets.bottom) }]}>
+    {user && !isPublic && pathname !== '/documents' && useBottomNavigation ? <View style={[styles.bottomNavigation, { paddingBottom: Math.max(6, insets.bottom) }]}>
       <BottomNavigationItem icon="⌂" label="Beranda" selected={pathname === '/' || pathname.startsWith('/report/')} onPress={() => goTo('/')} />
       <BottomNavigationItem icon="▦" label="Kalender" selected={pathname === '/calendar'} onPress={() => goTo('/calendar')} />
       <BottomNavigationItem icon="◉" label="Profil" selected={pathname === '/profile'} onPress={() => goTo('/profile')} />
@@ -217,12 +257,16 @@ function RootNavigator() {
 }
 
 function BottomNavigationItem({ icon, label, selected, onPress }: { icon: string; label: string; selected: boolean; onPress: () => void }) {
+  const [hovered, setHovered] = useState(false);
   return <Pressable
     accessibilityRole="button"
     accessibilityLabel={label}
     accessibilityState={{ selected }}
     onPress={onPress}
-    style={({ pressed }) => [styles.bottomNavigationItem, selected && styles.bottomNavigationItemSelected, pressed && styles.bottomNavigationItemPressed]}
+    hoverScale={1}
+    onHoverIn={() => setHovered(Platform.OS === 'web')}
+    onHoverOut={() => setHovered(false)}
+    style={({ pressed }) => [styles.bottomNavigationItem, hovered && styles.bottomNavigationItemHovered, selected && styles.bottomNavigationItemSelected, pressed && styles.bottomNavigationItemPressed]}
   >
     <Text style={[styles.bottomNavigationIcon, selected && styles.bottomNavigationIconSelected]}>{icon}</Text>
     <Text numberOfLines={1} style={[styles.bottomNavigationLabel, selected && styles.bottomNavigationLabelSelected]}>{label}</Text>
@@ -230,7 +274,8 @@ function BottomNavigationItem({ icon, label, selected, onPress }: { icon: string
 }
 
 function DrawerMenuItem({ code, label, selected, onPress }: { code: string; label: string; selected: boolean; onPress: () => void }) {
-  return <Pressable hoverScale={1.006} pressScale={0.99} accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={({ pressed }) => [styles.drawerItem, selected && styles.drawerItemSelected, pressed && styles.drawerItemPressed]}>
+  const [hovered, setHovered] = useState(false);
+  return <Pressable hoverScale={1} pressScale={0.99} accessibilityRole="button" accessibilityState={{ selected }} onHoverIn={() => setHovered(Platform.OS === 'web')} onHoverOut={() => setHovered(false)} onPress={onPress} style={({ pressed }) => [styles.drawerItem, hovered && styles.drawerItemHovered, selected && styles.drawerItemSelected, pressed && styles.drawerItemPressed]}>
     <Text style={[styles.drawerCode, selected && styles.drawerCodeSelected]}>{code}</Text>
     <Text style={[styles.drawerLabel, selected && styles.drawerLabelSelected]}>{label}</Text>
     {selected ? <View style={styles.drawerActiveMark} /> : null}
@@ -238,13 +283,13 @@ function DrawerMenuItem({ code, label, selected, onPress }: { code: string; labe
 }
 
 const styles = StyleSheet.create({
-  appFrame: { flex: 1, backgroundColor: colors.page, ...pageBackground },
+  appFrame: { flex: 1, backgroundColor: '#BCE7DF', ...pageBackground },
   navigatorRoot: { flex: 1, backgroundColor: 'transparent' },
   stackViewport: { flex: 1, minWidth: 0 },
-  stackViewportCompactNative: { marginLeft: 32 },
-  bottomNavigation: { minHeight: 62, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', gap: 4, paddingHorizontal: 8, paddingTop: 5, backgroundColor: 'rgba(255,255,255,0.98)', borderTopWidth: 1, borderTopColor: colors.blueLine, boxShadow: '0 -4px 18px rgba(23,59,112,0.08)', zIndex: 20 },
+  bottomNavigation: { minHeight: 62, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', gap: 4, paddingHorizontal: 8, paddingTop: 5, backgroundColor: 'rgba(247,252,252,0.76)', backgroundImage: 'linear-gradient(120deg, rgba(255,255,255,0.9), rgba(247,252,252,0.74) 55%, rgba(165,236,229,0.28))', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(18px) saturate(150%)', boxShadow: '0 -8px 24px rgba(14,76,67,0.12), inset 0 1px 0 rgba(255,255,255,0.94)', zIndex: 20 },
   bottomNavigationItem: { flex: 1, minWidth: 44, minHeight: 50, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 4, borderRadius: 12 },
   bottomNavigationItemSelected: { backgroundColor: colors.blueSoft },
+  bottomNavigationItemHovered: { borderWidth: 1, borderColor: 'rgba(6,170,147,0.46)', backgroundColor: 'rgba(227,248,244,0.72)' },
   bottomNavigationItemPressed: { opacity: 0.78, transform: [{ scale: 0.97 }] },
   bottomNavigationIcon: { minHeight: 20, color: colors.muted, fontSize: 18, lineHeight: 21, fontWeight: '600', textAlign: 'center' },
   bottomNavigationIconSelected: { color: colors.blueDeep },
@@ -252,25 +297,26 @@ const styles = StyleSheet.create({
   bottomNavigationLabelSelected: { color: colors.blueDeep },
   drawerLayer: { zIndex: 100, elevation: 24 },
   drawerScrim: { zIndex: 0, backgroundColor: 'rgba(8, 24, 38, 0.46)' },
-  drawerPanel: { position: 'absolute', top: 0, bottom: 0, left: 0, zIndex: 1, paddingHorizontal: 17, paddingTop: 18, paddingBottom: 18, backgroundColor: colors.surface, borderRightWidth: 2, borderRightColor: colors.blueLine, elevation: 26, boxShadow: '10px 0 30px rgba(8,24,38,0.20)', ...(Platform.OS !== 'web' ? glassSurface : {}) },
+  drawerPanel: { position: 'absolute', top: 12, bottom: 12, left: 12, zIndex: 1, paddingHorizontal: 17, paddingTop: 17, paddingBottom: 14, backgroundColor: 'rgba(247,252,252,0.82)', backgroundImage: 'linear-gradient(150deg, rgba(255,255,255,0.96), rgba(247,252,252,0.82) 55%, rgba(165,236,229,0.36))', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.96)', borderRadius: 25, backdropFilter: 'blur(24px) saturate(165%)', elevation: 26, boxShadow: '12px 10px 36px rgba(14,76,67,0.2), inset 0 1px 0 rgba(255,255,255,0.98)', ...(Platform.OS !== 'web' ? glassSurface : {}) },
   drawerContent: { flex: 1 },
-  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingBottom: 17, borderBottomWidth: 1, borderBottomColor: colors.line },
+  drawerHeader: { minHeight: 86, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(14,76,67,0.11)' },
   drawerBrand: { gap: 8 },
   drawerTitle: { color: colors.ink, fontSize: 19, fontWeight: '700', marginTop: 3 },
   drawerClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: colors.blueSoft },
   drawerCloseText: { color: colors.blueDeep, fontSize: 26, lineHeight: 30 },
-  drawerItems: { flex: 1, paddingTop: 15 },
-  drawerItemsContent: { gap: 6, paddingBottom: 10 },
-  drawerSectionLabel: { color: colors.muted, fontSize: 9, fontWeight: '700', letterSpacing: 0.8, marginTop: 15, marginBottom: 3 },
-  drawerItem: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderWidth: 1.5, borderColor: 'transparent', borderRadius: 10, backgroundColor: colors.surface },
-  drawerItemPressed: { backgroundColor: colors.blueSoft },
-  drawerItemSelected: { backgroundColor: colors.blueDeep, borderColor: colors.blue },
+  drawerItems: { flex: 1, paddingTop: 12 },
+  drawerItemsContent: { gap: 7, paddingBottom: 12 },
+  drawerSectionLabel: { color: colors.muted, fontSize: 9, fontWeight: '700', letterSpacing: 1.05, marginTop: 14, marginBottom: 3, paddingHorizontal: 6 },
+  drawerItem: { minHeight: 49, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, borderWidth: 1.5, borderColor: 'transparent', borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.24)' },
+  drawerItemHovered: { borderColor: 'rgba(6,170,147,0.44)', backgroundColor: 'rgba(227,248,244,0.78)' },
+  drawerItemPressed: { backgroundColor: 'rgba(227,248,244,0.94)' },
+  drawerItemSelected: { backgroundColor: colors.blueDeep, borderColor: 'rgba(96,228,214,0.78)', boxShadow: '0 5px 16px rgba(14,76,67,0.2)' },
   drawerCode: { minWidth: 25, color: colors.accent, fontSize: 10, fontWeight: '700' },
   drawerCodeSelected: { color: colors.accentBright },
   drawerLabel: { flex: 1, color: colors.inkSoft, fontSize: 13, fontWeight: '500' },
   drawerLabelSelected: { color: colors.surface },
   drawerActiveMark: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accentBright },
-  drawerFooter: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 9, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 },
+  drawerFooter: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 9, borderTopWidth: 1, borderTopColor: 'rgba(14,76,67,0.12)', paddingHorizontal: 5, paddingTop: 12 },
   drawerUserMark: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: colors.blueLine },
   drawerUserMarkText: { color: colors.blueDeep, fontSize: 13, fontWeight: '700' },
   drawerUserCopy: { flex: 1 },
@@ -279,15 +325,11 @@ const styles = StyleSheet.create({
   drawerLogout: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 9, borderWidth: 1, borderColor: colors.dangerSoft, borderRadius: 8 },
   drawerLogoutDisabled: { opacity: 0.6 },
   drawerLogoutText: { color: colors.danger, fontSize: 10, fontWeight: '600' },
-  drawerPeekRail: { position: 'absolute', top: 0, right: 0, bottom: 0, width: 4, backgroundColor: colors.blue },
-  drawerHandle: { position: 'absolute', top: '44%', right: -28, width: 56, height: 78, alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1.5, borderColor: colors.blueLine, borderLeftWidth: 0, borderTopRightRadius: 16, borderBottomRightRadius: 16, backgroundColor: colors.surface, elevation: 28, boxShadow: '8px 4px 18px rgba(8,24,38,0.16)' },
-  drawerHandleCompactNative: { right: 0, width: 32, height: 72, gap: 0, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
-  drawerHandlePressed: { backgroundColor: colors.blueSoft },
-  drawerHandleIcon: { width: 34, height: 32, flexDirection: 'row', alignItems: 'center', borderRadius: 10, overflow: 'hidden', backgroundColor: colors.blueDeep },
-  drawerHandleIconCompactNative: { width: 27, height: 32, borderRadius: 8 },
-  drawerHandleRail: { width: 5, alignSelf: 'stretch', backgroundColor: colors.accentBright },
-  drawerHandleArrow: { flex: 1, color: colors.surface, fontSize: 22, lineHeight: 28, fontWeight: '600', textAlign: 'center', marginTop: -2 },
-  drawerHandleLabel: { color: colors.blueDeep, fontSize: 8, lineHeight: 11, fontWeight: '700', letterSpacing: 0.8 },
+  drawerPeekRail: { position: 'absolute', top: 16, right: 1, bottom: 16, width: 3, borderRadius: 2, backgroundColor: colors.accent },
+  drawerHandle: { position: 'absolute', top: '46%', right: -18, width: 36, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.98)', borderRadius: 14, backgroundColor: 'rgba(247,252,252,0.94)', backgroundImage: 'linear-gradient(145deg, rgba(255,255,255,0.98), rgba(227,248,244,0.92))', backdropFilter: 'blur(18px) saturate(150%)', elevation: 28, boxShadow: '5px 4px 16px rgba(14,76,67,0.18)', transitionDuration: '180ms', transitionProperty: 'transform, box-shadow, background-color' },
+  drawerHandleHovered: { transform: [{ translateX: 2 }], boxShadow: '10px 8px 28px rgba(14,76,67,0.26)' },
+  drawerHandlePressed: { backgroundColor: colors.accentSoft, transform: [{ scale: 0.97 }] },
+  drawerHandleArrow: { color: colors.blueDeep, fontSize: 25, lineHeight: 30, fontWeight: '600', textAlign: 'center', marginTop: -2 },
   loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22, paddingVertical: 36, backgroundColor: colors.page, ...pageBackground },
   loadingCard: { width: '100%', maxWidth: 470, paddingHorizontal: 25, paddingVertical: 25, borderWidth: 1, borderRadius: 22, ...glassSurface },
   loadingBrand: { alignItems: 'flex-start', marginBottom: 24 },

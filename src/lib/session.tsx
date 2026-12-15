@@ -32,13 +32,28 @@ function withCode(code: string, message: string) {
 async function readCurrentUser(firebaseUser: User) {
   await reload(firebaseUser);
   if (!firebaseUser.emailVerified) throw withCode('auth/email_not_verified', 'Verifikasi email terlebih dahulu.');
-  const record = await readUserRecord(firebaseUser.uid);
+  let record = await readUserRecord(firebaseUser.uid);
   if (!record) throw new Error('Profil akun SIMPEL-DOK tidak ditemukan. Hubungi admin kantor.');
-  if (!record.email_verified_at) {
+  const canActivateAfterVerification = record.role === 'employee' && !record.active && record.admin_disabled !== true;
+  if (!record.email_verified_at || canActivateAfterVerification) {
     await firebaseUser.getIdToken(true);
-    await updateEmailVerified(firebaseUser.uid, true);
+    try {
+      await updateEmailVerified(firebaseUser.uid, true);
+      const refreshedRecord = await readUserRecord(firebaseUser.uid);
+      if (!refreshedRecord) throw new Error('Profil akun SIMPEL-DOK tidak ditemukan. Hubungi admin kantor.');
+      record = refreshedRecord;
+    } catch (error) {
+      const code = String((error as { code?: string })?.code ?? '');
+      if (canActivateAfterVerification && (code === 'permission-denied' || code === 'firestore/permission-denied')) {
+        const refreshedRecord = await readUserRecord(firebaseUser.uid);
+        if (refreshedRecord?.active && refreshedRecord.email_verified_at) record = refreshedRecord;
+        else throw withCode('auth/account-inactive', 'Akun sedang dinonaktifkan admin kantor. Hubungi admin jika Anda memerlukan akses kembali.');
+      } else {
+        throw error;
+      }
+    }
   }
-  if (!record.active) throw withCode('auth/account-inactive', 'Akun menunggu aktivasi admin kantor.');
+  if (!record.active) throw withCode('auth/account-inactive', 'Akun sedang dinonaktifkan admin kantor. Hubungi admin jika Anda memerlukan akses kembali.');
   if (record.must_reset_password) {
     await updateDoc(doc(db, 'users', firebaseUser.uid), { must_reset_password: false, updated_at: new Date().toISOString() });
     record.must_reset_password = false;
@@ -166,7 +181,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       await signOut(auth);
     }
-    return { message: 'Akun dibuat. Verifikasi email, lalu tunggu admin kantor mengaktifkan akun.' };
+    return { message: 'Akun dibuat. Verifikasi email, lalu masuk. Akun akan aktif otomatis setelah email terverifikasi.' };
   }, []);
 
   const resendVerification = useCallback(async (identity: string) => {
@@ -190,9 +205,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const current = auth.currentUser;
     if (current && current.email?.toLowerCase() === action.data.email?.toLowerCase()) {
       await reload(current);
-      if (current.emailVerified) await updateEmailVerified(current.uid, true);
+      if (current.emailVerified) {
+        await current.getIdToken(true);
+        try {
+          await updateEmailVerified(current.uid, true);
+        } catch (error) {
+          const code = String((error as { code?: string })?.code ?? '');
+          const record = await readUserRecord(current.uid).catch(() => null);
+          if (!record?.active && (code === 'permission-denied' || code === 'firestore/permission-denied')) {
+            return { message: 'Email berhasil diverifikasi, tetapi akun sedang dinonaktifkan admin kantor. Hubungi admin jika Anda memerlukan akses kembali.' };
+          }
+          throw error;
+        }
+      }
     }
-    return { message: 'Email berhasil diverifikasi. Menunggu admin kantor mengaktifkan akun.' };
+    return { message: 'Email berhasil diverifikasi. Silakan masuk menggunakan email dan kata sandi Anda.' };
   }, []);
 
   const requestPasswordReset = useCallback(async (email: string) => {

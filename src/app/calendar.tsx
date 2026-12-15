@@ -48,12 +48,32 @@ function createMonthDays(month: Date): ({ key: string; date: number } | null)[] 
   ];
 }
 
+function sameDraftVersions(current: ReportDraft[], next: ReportDraft[]) {
+  return current.length === next.length && current.every((draft, index) =>
+    draft.id === next[index]?.id && draft.updatedAt === next[index]?.updatedAt,
+  );
+}
+
+function sameCalendarVersions(current: CalendarEntry[], next: CalendarEntry[]) {
+  return current.length === next.length && current.every((entry, index) =>
+    entry.id === next[index]?.id && entry.updatedAt === next[index]?.updatedAt && entry.deleted === next[index]?.deleted,
+  );
+}
+
 function buildEvents(drafts: ReportDraft[], entries: CalendarEntry[], keys: string[]) {
   const eventMap = new Map<string, CalendarEvent[]>();
   const draftById = new Map(drafts.map((draft) => [draft.id, draft]));
-  const add = (event: CalendarEvent) => eventMap.set(event.date, [...(eventMap.get(event.date) ?? []), event]);
+  const add = (event: CalendarEvent) => {
+    const events = eventMap.get(event.date);
+    if (events) events.push(event);
+    else eventMap.set(event.date, [event]);
+  };
 
-  entries.filter((entry) => !entry.deleted && entry.documentType === 'perjadin').forEach((entry) => {
+  const activePerjadinEntries = entries.filter((entry) => !entry.deleted && entry.documentType === 'perjadin');
+  const plannedDraftDates = new Set(activePerjadinEntries
+    .filter((entry) => entry.draftId)
+    .map((entry) => `${entry.draftId}:${entry.date}`));
+  activePerjadinEntries.forEach((entry) => {
     const linkedDraft = entry.draftId ? draftById.get(entry.draftId) : undefined;
     if (!linkedDraft || linkedDraft.identityMode !== 'self') return;
     const destination = [entry.village && `${destinationTypeLabel(entry.villageType) || 'Desa'} ${entry.village}`, entry.district && `Kecamatan ${entry.district}`].filter(Boolean).join(' · ');
@@ -74,8 +94,7 @@ function buildEvents(drafts: ReportDraft[], entries: CalendarEntry[], keys: stri
   drafts.filter((draft) => draft.identityMode === 'self').forEach((draft) => {
     const keysWithDraft = keys.filter((key) => reportCoversDate(draft.tripStart, draft.tripEnd, key));
     keysWithDraft.forEach((key) => {
-      const replacedByPlan = entries.some((entry) => !entry.deleted && entry.documentType === 'perjadin' && entry.date === key && entry.draftId === draft.id);
-      if (replacedByPlan) return;
+      if (plannedDraftDates.has(`${draft.id}:${key}`)) return;
       const destination = [draft.village && `${destinationTypeLabel(draft.villageType) || 'Desa'} ${draft.village}`, draft.district && `Kecamatan ${draft.district}`].filter(Boolean).join(' · ');
       const title = draft.purpose.trim() || draft.employeeName.trim() || 'Perjalanan dinas';
       add({
@@ -110,6 +129,7 @@ export default function CalendarScreen() {
   const [pickerYear, setPickerYear] = useState(() => today.getFullYear());
   const [selectedDate, setSelectedDate] = useState(() => calendarDateKey(today));
   const [entries, setEntries] = useState<CalendarEntry[]>([]);
+  const [hoveredDateKey, setHoveredDateKey] = useState('');
   const [drafts, setDrafts] = useState<ReportDraft[]>([]);
   const [profile, setProfile] = useState({ name: '', nip: '', position: '' });
   const [note, setNote] = useState('');
@@ -144,15 +164,24 @@ export default function CalendarScreen() {
       getDrafts(database, ownerId),
       getProfile(database),
     ]);
-    setEntries(nextEntries);
-    setDrafts(nextDrafts);
-    setProfile(nextProfile);
+    setEntries((current) => sameCalendarVersions(current, nextEntries) ? current : nextEntries);
+    setDrafts((current) => sameDraftVersions(current, nextDrafts) ? current : nextDrafts);
+    setProfile((current) => current.name === nextProfile.name && current.nip === nextProfile.nip && current.position === nextProfile.position ? current : nextProfile);
   }, [database, session.user?.id]);
 
   useWorkspaceFocusEffect(useCallback(() => {
-    void loadLocal()
-      .catch(() => showToast('Agenda lokal belum dapat dibuka.', 'error'))
-      .finally(() => setLoading(false));
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      void loadLocal()
+        .catch(() => { if (active) showToast('Agenda lokal belum dapat dibuka.', 'error'); })
+        .finally(() => { if (active) setLoading(false); });
+    };
+    refreshTimer = setTimeout(refresh, 210);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
   }, [loadLocal, showToast]));
 
   const selectCalendarMonth = (year: number, monthIndex: number) => {
@@ -269,6 +298,12 @@ export default function CalendarScreen() {
     ]);
   };
 
+  if (loading) return <View style={[styles.page, styles.lazyLoadingPage]}>
+    <ActivityIndicator size="large" color={colors.blue} />
+    <Text style={styles.lazyLoadingTitle}>Menyiapkan kalender</Text>
+    <Text style={styles.lazyLoadingText}>Memuat agenda setelah halaman siap.</Text>
+  </View>;
+
   return <View style={styles.page}>
     <ScrollView contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
       <PageHeader
@@ -280,7 +315,7 @@ export default function CalendarScreen() {
           <Text style={styles.syncLabel}>{syncing ? 'Sedang menyinkronkan…' : statusMessage}</Text>
           <View style={styles.topActions}>
             <FocusablePressable disabled={saving || loading || syncing} accessibilityRole="button" accessibilityLabel="Sinkronkan kalender" onPress={() => void synchronize()} style={styles.syncButton}><Text style={styles.syncButtonText}>⟳ Sinkronkan</Text></FocusablePressable>
-            <FocusablePressable accessibilityRole="button" onPress={() => router.replace('/')} style={styles.backButton}><Text style={styles.backText}>← Beranda</Text></FocusablePressable>
+            <FocusablePressable accessibilityRole="button" onPress={() => router.navigate({ pathname: '/', params: { type: 'perjadin' } })} style={styles.backButton}><Text style={styles.backText}>← Beranda</Text></FocusablePressable>
 
           </View>
         </View>}
@@ -340,7 +375,9 @@ export default function CalendarScreen() {
                 accessibilityLabel={`${calendarDateLabel(item.key)}, ${events.length} agenda`}
                 accessibilityState={{ selected }}
                 onPress={() => selectDate(item.key)}
-                style={[styles.dayCell, selected && styles.dayCellSelected, current && styles.dayCellToday]}
+                onHoverIn={() => { if (Platform.OS === 'web') setHoveredDateKey(item.key); }}
+                onHoverOut={() => setHoveredDateKey((key) => key === item.key ? '' : key)}
+                style={[styles.dayCell, hoveredDateKey === item.key && !selected && styles.dayCellHovered, selected && styles.dayCellSelected, current && styles.dayCellToday]}
               >
                 <Text style={[styles.dayNumber, selected && styles.dayNumberSelected, current && !selected && styles.dayNumberToday]}>{item.date}</Text>
                 <View style={styles.dayMarkers}>
@@ -398,13 +435,16 @@ export default function CalendarScreen() {
 
 function FocusablePressable(props: ComponentProps<typeof Pressable>) {
   const [focused, setFocused] = useState(false);
-  const { style, onFocus, onBlur, ...rest } = props;
+  const [hovered, setHovered] = useState(false);
+  const { style, onFocus, onBlur, onHoverIn, onHoverOut, ...rest } = props;
   return <Pressable
     {...rest}
     focusable
     onFocus={(event) => { setFocused(true); onFocus?.(event); }}
     onBlur={(event) => { setFocused(false); onBlur?.(event); }}
-    style={(state) => [typeof style === 'function' ? style(state) : style, focused && styles.focusedControl, state.pressed && styles.pressedControl]}
+    onHoverIn={(event) => { if (Platform.OS === 'web') setHovered(true); onHoverIn?.(event); }}
+    onHoverOut={(event) => { setHovered(false); onHoverOut?.(event); }}
+    style={(state) => [typeof style === 'function' ? style(state) : style, hovered && styles.hoveredControl, focused && styles.focusedControl, state.pressed && styles.pressedControl]}
   />;
 }
 
@@ -424,14 +464,17 @@ function CalendarEventRow({ event, onOpen, onDelete, removing }: { event: Calend
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.page, ...(Platform.OS === 'web' ? pageBackground : {}) },
-  content: { width: '100%', maxWidth: 1360, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 24, paddingBottom: 52 }, contentCompact: { paddingHorizontal: 12 }, loadingBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, borderWidth: 1, borderColor: colors.blueLine, backgroundColor: colors.blueSoft }, loadingText: { color: colors.blueDeep, fontSize: 11 }, focusedControl: { borderColor: colors.blueDeep, borderWidth: 2 }, pressedControl: { opacity: 0.84 },
+  lazyLoadingPage: { alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
+  lazyLoadingTitle: { color: colors.ink, fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  lazyLoadingText: { color: colors.muted, fontSize: 12, textAlign: 'center' },
+  content: { width: '100%', maxWidth: 1360, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 24, paddingBottom: 52 }, contentCompact: { paddingHorizontal: 12 }, loadingBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, borderWidth: 1, borderColor: colors.blueLine, backgroundColor: colors.blueSoft }, loadingText: { color: colors.blueDeep, fontSize: 11 }, hoveredControl: { borderColor: 'rgba(6,170,147,0.68)', shadowColor: colors.accent, shadowOpacity: 0.14, shadowRadius: 7 }, focusedControl: { borderColor: colors.blueDeep, borderWidth: 2 }, pressedControl: { opacity: 0.84 },
   topbar: { backgroundColor: colors.blueDeep, borderWidth: 2, borderColor: colors.blue, borderLeftWidth: 6, borderLeftColor: colors.accentBright, borderRadius: 15, paddingHorizontal: 20, paddingVertical: 18, marginBottom: 18, ...shadows.raised, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 16 },
   titleCopy: { flex: 1, minWidth: 240 }, brandLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }, brand: { color: colors.surface, fontSize: 13, fontWeight: '700', letterSpacing: 1.1 }, brandContext: { color: '#DCE8FF', fontSize: 10, letterSpacing: 0.8, marginLeft: 5 }, kicker: { color: colors.accentBright, fontSize: 11, fontWeight: '700', letterSpacing: 1.1 }, title: { color: colors.surface, fontSize: 27, lineHeight: 34, fontWeight: '700', marginTop: 3 }, subtitle: { color: '#E7EEFF', fontSize: 13, lineHeight: 19, marginTop: 4 },
   headerControlGroup: { alignItems: 'flex-end', gap: 7, maxWidth: '100%' }, topActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }, syncLabel: { color: colors.muted, fontSize: 12 }, syncButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1.5, borderColor: colors.blueDeep, borderRadius: 11, backgroundColor: colors.blueDeep }, syncButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' }, backButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 13, borderWidth: 1.5, borderColor: colors.line, borderRadius: 11, backgroundColor: colors.surface }, backText: { color: colors.blueDeep, fontSize: 12, fontWeight: '700' },
   columns: { flexDirection: 'column', gap: 14 }, columnsWide: { flexDirection: 'row', alignItems: 'flex-start' }, calendarPanel: { borderWidth: 2, borderRadius: 14, padding: 16, ...shadows.card, ...liquidGlassSurface }, calendarPanelWide: { flex: 1.08, minWidth: 0 }, calendarPanelCompact: { paddingHorizontal: 0 }, agendaPanel: { borderWidth: 2, borderRadius: 14, padding: 16, ...shadows.card, ...liquidGlassSurface }, agendaPanelWide: { flex: 0.92, minWidth: 320 },
   monthHeaderSection: { marginBottom: 15 }, monthHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginHorizontal: 0, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.blueSoft }, monthHeaderSmallPhone: { flexWrap: 'wrap', rowGap: 4, paddingHorizontal: 8 }, panelKicker: { color: colors.blueDeep, fontSize: 10, fontWeight: '700', letterSpacing: 0.9 }, agendaKicker: { color: colors.accentBright, fontSize: 10, fontWeight: '700', letterSpacing: 0.9 }, monthTitleTrigger: { minHeight: 36, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 8 }, monthTitle: { color: colors.ink, fontSize: 20, fontWeight: '600', textTransform: 'capitalize', marginTop: 4 }, monthTitleSmallPhone: { fontSize: 17 }, monthTitleChevron: { color: colors.blueDeep, fontSize: 14, fontWeight: '700', marginTop: 4 }, monthTitleChevronOpen: { transform: [{ rotate: '180deg' }] }, monthControls: { flexDirection: 'row', gap: 6 }, monthButton: { minWidth: 44, minHeight: 44, borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, justifyContent: 'center', alignItems: 'center' }, monthButtonText: { color: colors.blueDeep, fontSize: 18 },
   monthPickerPanel: { marginTop: 8, padding: 12, borderWidth: 1.5, borderRadius: 12, ...shadows.card, ...liquidGlassSurface }, pickerYearHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }, pickerYearArrow: { width: 40, height: 38, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface }, pickerYearLabel: { flex: 1, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 9, backgroundColor: colors.blueSoft }, pickerYearText: { color: colors.blueDeep, fontSize: 13, fontWeight: '700' }, pickerYearChevron: { color: colors.blueDeep, fontSize: 11, fontWeight: '700' }, monthOptions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }, monthOption: { width: '31.5%', minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, marginBottom: 6, borderWidth: 1, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface }, monthOptionSelected: { borderColor: colors.blue, backgroundColor: colors.blueDeep }, monthOptionText: { color: colors.inkSoft, fontSize: 11, fontWeight: '500', textTransform: 'capitalize', textAlign: 'center' }, monthOptionTextSelected: { color: colors.surface, fontWeight: '700' }, yearOptions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }, yearOption: { width: '23%', minHeight: 42, alignItems: 'center', justifyContent: 'center', marginBottom: 6, borderWidth: 1, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface }, yearOptionSelected: { borderColor: colors.blue, backgroundColor: colors.blueDeep },
-  weekRow: { flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.line, paddingBottom: 8 }, weekDay: { flex: 1, color: colors.muted, fontSize: 10, fontWeight: '600', textAlign: 'center' }, dayGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 5 }, dayCellBlank: { flexBasis: `${100 / 7}%`, minHeight: 49 }, dayCell: { flexBasis: `${100 / 7}%`, minHeight: 49, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent', paddingVertical: 4 }, dayCellSelected: { backgroundColor: colors.blueSoft, borderColor: colors.blue, borderRadius: 9 }, dayCellToday: { borderColor: colors.accent }, dayNumber: { color: colors.inkSoft, fontSize: 12, fontWeight: '500' }, dayNumberSelected: { color: colors.blueDeep, fontWeight: '600' }, dayNumberToday: { color: colors.accent, fontWeight: '600' }, dayMarkers: { minHeight: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, marginTop: 2 }, dayMarker: { width: 5, height: 5, borderRadius: 3 }, moreMarker: { color: colors.muted, fontSize: 8 },
+  weekRow: { flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.line, paddingBottom: 8 }, weekDay: { flex: 1, color: colors.muted, fontSize: 10, fontWeight: '600', textAlign: 'center' }, dayGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 5 }, dayCellBlank: { flexBasis: `${100 / 7}%`, minHeight: 49 }, dayCell: { flexBasis: `${100 / 7}%`, minHeight: 49, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent', paddingVertical: 4 }, dayCellHovered: { backgroundColor: 'rgba(227,248,244,0.72)', borderColor: 'rgba(6,170,147,0.62)', borderRadius: 9 }, dayCellSelected: { backgroundColor: colors.blueSoft, borderColor: colors.blue, borderRadius: 9 }, dayCellToday: { borderColor: colors.accent }, dayNumber: { color: colors.inkSoft, fontSize: 12, fontWeight: '500' }, dayNumberSelected: { color: colors.blueDeep, fontWeight: '600' }, dayNumberToday: { color: colors.accent, fontWeight: '600' }, dayMarkers: { minHeight: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, marginTop: 2 }, dayMarker: { width: 5, height: 5, borderRadius: 3 }, moreMarker: { color: colors.muted, fontSize: 8 },
   legend: { borderTopWidth: 1, borderColor: colors.line, marginTop: 9, paddingTop: 11, flexDirection: 'row', flexWrap: 'wrap', gap: 12 }, legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 }, legendDot: { width: 7, height: 7, borderRadius: 4 }, legendText: { color: colors.muted, fontSize: 10 },
   agendaHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: 12, marginBottom: 5, backgroundColor: colors.blueDeep, borderLeftWidth: 4, borderLeftColor: colors.accentBright, borderRadius: 10 }, agendaHeaderSmallPhone: { flexWrap: 'wrap', alignItems: 'flex-start', padding: 10 }, agendaDate: { color: colors.surface, fontSize: 18, fontWeight: '700', marginTop: 4 }, todayBadge: { backgroundColor: colors.accentBright, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 6 }, todayBadgeText: { color: colors.blueDeep, fontSize: 9, fontWeight: '600', letterSpacing: 0.6 },
   emptyAgenda: { minHeight: 110, justifyContent: 'center', alignItems: 'flex-start', paddingVertical: 15 }, emptyLine: { width: 35, height: 3, backgroundColor: colors.blue, marginBottom: 11 }, emptyTitle: { color: colors.inkSoft, fontSize: 14, fontWeight: '500' }, emptyText: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 4 }, eventList: { gap: 8, paddingTop: 10, paddingBottom: 12 }, eventRow: { borderWidth: 1.5, borderLeftWidth: 4, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, ...shadows.card, ...liquidGlassSurface }, eventTopline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, eventType: { paddingHorizontal: 7, paddingVertical: 4 }, eventTypeText: { fontSize: 9, fontWeight: '600', letterSpacing: 0.5 }, eventStatus: { color: colors.muted, fontSize: 8, fontWeight: '600', letterSpacing: 0.5 }, eventTitle: { color: colors.inkSoft, fontSize: 13, lineHeight: 18, fontWeight: '500', marginTop: 7 }, eventDetail: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }, openDraftText: { color: colors.blueDeep, fontSize: 10, fontWeight: '500', marginTop: 7 }, deletePlan: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', paddingRight: 8, marginTop: 3 }, deletePlanText: { color: colors.danger, fontSize: 10, fontWeight: '500' },
@@ -441,7 +484,7 @@ const styles = StyleSheet.create({
   agendaPanelWeb: { borderWidth: 1, borderRadius: 16, padding: 20, ...liquidGlassSurface },
   agendaHeaderWeb: { backgroundColor: colors.surfaceTint, borderWidth: 1, borderColor: colors.blueLine, borderLeftWidth: 3, borderLeftColor: colors.blue, borderRadius: 11 },
   agendaTextWeb: { color: colors.ink },
-  eventRowWeb: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.94)', borderRadius: 12, padding: 14, backgroundColor: 'rgba(255,255,255,0.70)', backdropFilter: 'blur(10px)', boxShadow: '0 7px 17px rgba(30,58,100,0.06), inset 0 1px 0 rgba(255,255,255,0.94)' },
+  eventRowWeb: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.94)', borderRadius: 12, padding: 14, backgroundColor: 'rgba(255,255,255,0.70)', backdropFilter: 'blur(20px) saturate(155%)', boxShadow: '0 7px 17px rgba(14,76,67,0.06), inset 0 1px 0 rgba(255,255,255,0.94)' },
 
 });
 

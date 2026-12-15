@@ -26,7 +26,7 @@ export default function LoginScreen() {
       return;
     }
     setBusy(true);
-    try { await login(email.trim(), password); showToast('Berhasil masuk ke SIMPEL-DOK.'); router.replace('/'); }
+    try { await login(email.trim(), password); showToast('Berhasil masuk ke SIMPEL-DOK.'); router.replace('/documents'); }
     catch (reason) {
       const message = firebaseErrorMessage(reason);
       setError(message);

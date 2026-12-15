@@ -334,18 +334,18 @@
         title: 'Buat akun pegawai',
         copy: 'Isi username unik, email pemulihan, nama lengkap, NIP, jabatan, dan kata sandi. Semua kolom wajib diisi.',
         tip: 'Jika tidak memiliki NIP, ketik <strong>-</strong> pada kolom NIP. Kata sandi minimal 12 karakter.',
-        tags: ['Email wajib diverifikasi', 'Akun menunggu aktivasi admin'],
+        tags: ['Email wajib diverifikasi', 'Aktif otomatis setelah verifikasi'],
         narration: 'Pilih Daftar, lalu lengkapi username, email pemulihan, nama, NIP, jabatan, dan kata sandi. Semua kolom wajib diisi. Gunakan tanda minus jika NIP tidak tersedia.',
         mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">PENDAFTARAN PEGAWAI</div><div class="mock-title">Buat akun SIMPEL-DOK</div><p class="mock-subtitle">Semua isian wajib dilengkapi.</p></div><span class="mock-badge blue">LANGKAH 1</span></div><div class="mock-grid"><div class="mock-field"><span class="mock-label">Username unik *</span><div class="mock-input focus">nama.pegawai</div></div><div class="mock-field"><span class="mock-label">Email pemulihan *</span><div class="mock-input">pegawai@kantor.go.id</div></div><div class="mock-field"><span class="mock-label">Nama lengkap *</span><div class="mock-input">Nama pegawai</div></div><div class="mock-field"><span class="mock-label">NIP *</span><div class="mock-input">-</div><div class="mock-help">Isi tanda minus bila tidak memiliki NIP.</div></div><div class="mock-field"><span class="mock-label">Jabatan *</span><div class="mock-input">Jabatan pegawai</div></div><div class="mock-field"><span class="mock-label">Kata sandi *</span><div class="mock-input">••••••••••••</div></div></div><button class="mock-button highlight">Daftar</button><div class="notice">Tanda bintang menunjukkan kolom wajib diisi.</div></div>`
       },
       {
         label: 'VERIFIKASI', seconds: 7,
-        title: 'Verifikasi email dan tunggu aktivasi',
-        copy: 'Setelah mendaftar, buka email pemulihan dan ikuti tautan verifikasi. Admin kantor mengaktifkan akun setelah email terverifikasi.',
-        tip: 'Belum bisa masuk? Pastikan email sudah diverifikasi dan akun sudah diaktifkan admin.',
+        title: 'Verifikasi email lalu masuk',
+        copy: 'Setelah mendaftar, buka email pemulihan dan ikuti tautan verifikasi. Setelah itu, akun dapat langsung digunakan.',
+        tip: 'Jika akun telah dinonaktifkan admin, hubungi admin kantor untuk meminta akses kembali.',
         tags: ['Firebase mengirim tautan', 'Kata sandi Anda tetap pribadi'],
-        narration: 'Buka email pemulihan, lalu tekan tautan verifikasi dari Firebase. Sesudah email terverifikasi, admin kantor perlu mengaktifkan akun sebelum Anda dapat masuk.',
-        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">AKTIVASI AKUN</div><div class="mock-title">Satu langkah lagi</div><p class="mock-subtitle">Periksa kotak masuk email pemulihan Anda.</p></div><span class="mock-badge amber">MENUNGGU</span></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">01 · Verifikasi email</span><span class="mock-badge">TERKIRIM</span></div><div class="draft-mini-meta">Tautan verifikasi dikirim ke pegawai@kantor.go.id</div></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">02 · Aktivasi admin kantor</span><span class="mock-badge amber">MENUNGGU</span></div><div class="draft-mini-meta">Admin mengaktifkan akun setelah email diverifikasi.</div></div><div class="notice green">Setelah diaktifkan, masuk menggunakan email dan kata sandi.</div><button class="mock-button ghost">Kirim ulang verifikasi</button></div>`
+        narration: 'Buka email pemulihan, lalu tekan tautan verifikasi dari Firebase. Setelah email terverifikasi, masuk menggunakan email dan kata sandi yang Anda buat.',
+        mock: `<div class="scene-content"><div class="mock-head"><div><div class="mini-eyebrow">VERIFIKASI AKUN</div><div class="mock-title">Satu langkah lagi</div><p class="mock-subtitle">Periksa kotak masuk email pemulihan Anda.</p></div><span class="mock-badge amber">MENUNGGU</span></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">01 · Verifikasi email</span><span class="mock-badge">TERKIRIM</span></div><div class="draft-mini-meta">Tautan verifikasi dikirim ke pegawai@kantor.go.id</div></div><div class="draft-mini"><div class="draft-mini-head"><span class="draft-mini-title">02 · Masuk SIMPEL-DOK</span><span class="mock-badge blue">SIAP</span></div><div class="draft-mini-meta">Akun aktif otomatis setelah email terverifikasi.</div></div><div class="notice green">Setelah verifikasi, masuk menggunakan email dan kata sandi.</div><button class="mock-button ghost">Kirim ulang verifikasi</button></div>`
       },
       {
         label: 'MASUK & BERANDA', seconds: 8,

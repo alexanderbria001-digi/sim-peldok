@@ -1,7 +1,7 @@
 import { InteractivePressable as Pressable } from '../components/interactive-pressable';
 import { colors, pageBackground } from '../lib/theme';
 import { useEffect, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { AppText as Text, AppTextInput as TextInput } from '../components/app-text';
 import { useToast } from '../components/toast';
@@ -10,10 +10,13 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { getProfile, saveProfile } from '../lib/local/sqlite';
 import { type EmployeeProfile } from '../lib/report';
 import { useSession } from '../lib/session';
+import { isDocumentKind } from '../lib/document-types';
 
 export default function ProfileScreen() {
   const database = useSQLiteContext();
   const router = useRouter();
+  const { type } = useLocalSearchParams<{ type?: string }>();
+  const returnToWorkspace = isDocumentKind(type) ? { pathname: '/' as const, params: { type } } : '/documents';
   const session = useSession();
   const showToast = useToast();
   const { width } = useWindowDimensions();
@@ -49,7 +52,7 @@ export default function ProfileScreen() {
           <Field compact={smallPhone} label="Jabatan" placeholder="Contoh: Statistisi Ahli Pertama" value={profile.position} onChangeText={(text) => update('position', text)} />
         </View>
         <View style={styles.note}><Text style={styles.noteText}>Anda tetap dapat mencantumkan identitas pegawai lain langsung di setiap laporan.</Text></View>
-        <View style={styles.actions}><Pressable accessibilityRole="button" accessibilityLabel="Kembali ke beranda" style={styles.cancel} onPress={() => router.replace('/')}><Text style={styles.cancelText}>← Kembali</Text></Pressable><ActionButton label="Simpan profil" onPress={() => void save()} variant="secondary" style={styles.save} /></View>
+        <View style={styles.actions}><Pressable accessibilityRole="button" accessibilityLabel="Kembali ke beranda" style={styles.cancel} onPress={() => router.replace(returnToWorkspace)}><Text style={styles.cancelText}>← Kembali</Text></Pressable><ActionButton label="Simpan profil" onPress={() => void save()} variant="secondary" style={styles.save} /></View>
       </SurfaceCard>
       <View style={[styles.profileAside, smallPhone && styles.profileAsideSmallPhone]}>
         <View style={styles.asideMark}><Text style={styles.asideMarkText}>ID</Text></View>
@@ -72,7 +75,7 @@ const styles = StyleSheet.create({
   pageSmallPhone: { width: '100%', maxWidth: '100%', minWidth: 0, alignSelf: 'stretch', paddingHorizontal: 12, paddingVertical: 14 },
   profileLayout: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 16 },
   profileLayoutSmallPhone: { width: '100%', minWidth: 0, flexDirection: 'column', flexWrap: 'nowrap', gap: 12 },
-  card: { flex: 1, flexBasis: 620, minWidth: 0, borderRadius: 14, borderWidth: 1, borderColor: colors.line, borderLeftWidth: 4, borderLeftColor: colors.accent, padding: 22, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(255,255,255,0.80)', borderColor: 'rgba(255,255,255,0.94)', borderRadius: 18, backdropFilter: 'blur(9px)', boxShadow: '0 8px 22px rgba(30,58,100,0.07), inset 0 1px 0 rgba(255,255,255,0.92)' } : {}) },
+  card: { flex: 1, flexBasis: 620, minWidth: 0, borderRadius: 14, borderWidth: 1, borderColor: colors.line, borderLeftWidth: 4, borderLeftColor: colors.accent, padding: 22, ...(Platform.OS === 'web' ? { backgroundColor: 'rgba(247,252,252,0.68)', borderColor: 'rgba(255,255,255,0.94)', borderRadius: 18, backdropFilter: 'blur(20px) saturate(155%)', boxShadow: '0 8px 22px rgba(14,76,67,0.07), inset 0 1px 0 rgba(255,255,255,0.92)' } : {}) },
   cardSmallPhone: { width: '100%', maxWidth: '100%', minWidth: 0, flex: 0, flexBasis: 'auto', alignSelf: 'stretch', padding: 15 },
   cardIntro: { marginBottom: 19, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.line },
   cardEyebrow: { color: colors.blue, fontSize: 10, fontWeight: '700', letterSpacing: 1 },

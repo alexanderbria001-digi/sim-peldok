@@ -5,6 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx-js-style';
 import { saveAndroidExport } from './android-downloads';
 import { documentationPhotoPages } from './documentation';
+import { appendDocumentationPages, getPdfPageCount } from './export-pdf-documentation';
 import { createReportWorkbookLayout, getPdfOrientation, groupActivitiesByDate, outputFilename, reportHtml, type ReportDraft, type ReportWorkbookLayout } from './report';
 
 export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'shared' | 'saved'> {
@@ -25,7 +26,6 @@ export async function exportPdf(report: ReportDraft): Promise<'downloaded' | 'sh
       if (!file.base64) throw new Error('PDF sudah dibuat tetapi isinya tidak tersedia untuk disimpan.');
       let base64 = file.base64;
       if (photoPages.length > 0) {
-        const { appendDocumentationPages } = await import('./export-pdf-documentation');
         base64 = await appendDocumentationPages(base64, photoPages);
       }
       if (Platform.OS === 'android') {
@@ -54,55 +54,52 @@ async function renderNativeReportPdf(report: ReportDraft, layout: ReportWorkbook
     ...pageSize,
     base64: includeBase64,
   });
-  let activitySpansPages = false;
-  let throughActivityPageCount: number | undefined;
-  try {
-    const activityOnly = await printReport({ activityOnly: true }, false);
-    activitySpansPages = activityOnly.numberOfPages > 1;
-    await discardTemporaryPdf(activityOnly.uri);
-    if (!activitySpansPages) {
-      const throughActivity = await printReport({ throughActivityOnly: true }, false);
-      throughActivityPageCount = throughActivity.numberOfPages;
-      await discardTemporaryPdf(throughActivity.uri);
+  const countPages = async (options: Parameters<typeof reportHtml>[1]) => {
+    const probe = await printReport(options, Platform.OS === 'android');
+    try {
+      if (Platform.OS === 'android' && probe.base64) return await getPdfPageCount(probe.base64);
+      return probe.numberOfPages;
+    } finally {
+      await discardTemporaryPdf(probe.uri);
     }
-  } catch {
-    // If the layout probe is unavailable, preserve the standard table pagination.
-  }
-  const signatureOptions = { forceSignaturePageBreak: activitySpansPages };
-  const original = await printReport(signatureOptions, base64);
-  if (original.numberOfPages <= 1) return original;
-
-  if (orientation !== 'landscape' || activitySpansPages) return original;
-  if (throughActivityPageCount === undefined || original.numberOfPages <= throughActivityPageCount) return original;
-
-  const candidates = [0.95, 0.9, 0.85, 0.8, 0.75, 0.7];
-  let low = 0;
-  let high = candidates.length - 1;
-  let best: Print.FilePrintResult | null = null;
+  };
+  let forceSignaturePageBreak = false;
+  let scale = 1;
   try {
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      const candidateScale = candidates[middle];
-      const candidate = await printReport({ ...signatureOptions, scale: candidateScale }, base64);
-      if (candidate.numberOfPages <= throughActivityPageCount) {
-        if (best) await discardTemporaryPdf(best.uri);
-        best = candidate;
-        high = middle - 1;
-      } else {
-        await discardTemporaryPdf(candidate.uri);
-        low = middle + 1;
+    forceSignaturePageBreak = await countPages({ activityOnly: true }) > 1;
+    if (!forceSignaturePageBreak) {
+      const throughActivityPages = await countPages({ throughActivityOnly: true });
+      const throughSignaturePages = await countPages({ throughSignatureOnly: true });
+      if (orientation === 'landscape' && throughSignaturePages > throughActivityPages) {
+        const candidates = [0.95, 0.9, 0.85, 0.8, 0.75, 0.7];
+        let low = 0;
+        let high = candidates.length - 1;
+        let foundScale = false;
+        while (low <= high) {
+          const middle = Math.floor((low + high) / 2);
+          const candidateScale = candidates[middle];
+          const candidateSignaturePages = await countPages({ throughSignatureOnly: true, scale: candidateScale });
+          let signatureFitsActivityPage = candidateSignaturePages <= throughActivityPages;
+          if (signatureFitsActivityPage && throughActivityPages > 1) {
+            const candidateActivityPages = await countPages({ throughActivityOnly: true, scale: candidateScale });
+            signatureFitsActivityPage = candidateSignaturePages <= candidateActivityPages;
+          }
+          if (signatureFitsActivityPage) {
+            scale = candidateScale;
+            foundScale = true;
+            high = middle - 1;
+          } else {
+            low = middle + 1;
+          }
+        }
+        if (!foundScale) forceSignaturePageBreak = true;
       }
     }
   } catch {
-    // The report can still be exported at its original scale.
-    if (best) await discardTemporaryPdf(best.uri);
-    best = null;
+    forceSignaturePageBreak = true;
+    scale = 1;
   }
-  if (best) {
-    await discardTemporaryPdf(original.uri);
-    return best;
-  }
-  return original;
+  return printReport({ forceSignaturePageBreak, scale }, base64);
 }
 
 async function discardTemporaryPdf(uri: string) {

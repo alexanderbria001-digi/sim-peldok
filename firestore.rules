@@ -17,6 +17,15 @@ service cloud.firestore {
       return get(userPath(uid)).data;
     }
 
+    function disabledByAdmin(uid) {
+      let account = profile(uid);
+      let auditId = account.get('last_audit_id', null);
+      return account.get('admin_disabled', false) == true
+        || (auditId is string
+          && exists(auditPath(auditId))
+          && get(auditPath(auditId)).data.action == 'account.deactivated_by_admin');
+    }
+
     function activeUser() {
       return signedIn()
         && request.auth.token.email_verified == true
@@ -101,7 +110,8 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.role == 'employee'
-        && request.resource.data.active == false
+        && request.resource.data.active is bool
+        && request.resource.data.admin_disabled == false
         && request.resource.data.email_verified_at == null
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.username is string
@@ -120,6 +130,20 @@ service cloud.firestore {
           && request.resource.data.email == resource.data.email
           && request.resource.data.role == resource.data.role
           && request.resource.data.active == resource.data.active
+        )
+        || (
+          signedIn()
+          && request.auth.uid == uid
+          && request.auth.token.email_verified == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email_verified_at', 'updated_at', 'active'])
+          && request.resource.data.email_verified_at is string
+          && request.resource.data.updated_at is string
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.role == 'employee'
+          && resource.data.active == false
+          && request.resource.data.active == true
+          && !disabledByAdmin(uid)
         )
         || (
           signedIn() && request.auth.uid == uid && activeUser()
@@ -141,8 +165,10 @@ service cloud.firestore {
           )
         )
         || (adminUser()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'must_reset_password', 'updated_at', 'last_audit_id'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'admin_disabled', 'must_reset_password', 'updated_at', 'last_audit_id'])
           && request.resource.data.active is bool
+          && request.resource.data.admin_disabled is bool
+          && request.resource.data.admin_disabled == !request.resource.data.active
           && request.resource.data.must_reset_password is bool
           && request.resource.data.updated_at is string
           && request.resource.data.username == resource.data.username
@@ -167,7 +193,13 @@ service cloud.firestore {
     }
 
     match /drafts/{draftId} {
-      allow get, list: if canAccessDraft(resource.data);
+      function draftPath() {
+        return /databases/$(database)/documents/drafts/$(draftId);
+      }
+      // First-push transactions read the draft reference before creating it. A missing
+      // reference contains no data, so active users may probe it; existing drafts stay private.
+      allow get: if activeUser() && (!exists(draftPath()) || canAccessDraft(resource.data));
+      allow list: if canAccessDraft(resource.data);
 
       allow create: if activeUser()
         && (request.resource.data.owner_user_id == request.auth.uid || adminUser())
@@ -290,10 +322,17 @@ service cloud.firestore {
     }
 
     match /openDraftConflicts/{draftId} {
-      function targetDraft() {
-        return get(/databases/$(database)/documents/drafts/$(draftId)).data;
+      function draftPath() {
+        return /databases/$(database)/documents/drafts/$(draftId);
       }
-      allow get, list: if canAccessDraft(targetDraft());
+      function targetDraft() {
+        return get(draftPath()).data;
+      }
+      // A first push reads this marker before the draft exists. Allow that missing marker
+      // lookup for active users; an existing marker remains private to its draft owner/admin.
+      allow get: if adminUser()
+        || (activeUser() && (!exists(draftPath()) || targetDraft().owner_user_id == request.auth.uid));
+      allow list: if adminUser();
       allow create, update: if activeUser()
         && canAccessDraft(targetDraft())
         && request.resource.data.draft_id == draftId

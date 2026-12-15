@@ -2,6 +2,40 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { blankProfile, isComplete, type EmployeeProfile, type ReportDraft } from '../report';
 import type { CalendarEntry } from '../calendar';
 
+type QueryCache = Map<string, Promise<unknown>>;
+const draftQueryCaches = new WeakMap<SQLiteDatabase, QueryCache>();
+const calendarQueryCaches = new WeakMap<SQLiteDatabase, QueryCache>();
+
+function getQueryCache(database: SQLiteDatabase, caches: WeakMap<SQLiteDatabase, QueryCache>) {
+  let cache = caches.get(database);
+  if (!cache) {
+    cache = new Map();
+    caches.set(database, cache);
+  }
+  return cache;
+}
+
+async function readCached<T>(cache: QueryCache, key: string, read: () => Promise<T>): Promise<T> {
+  const existing = cache.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const pending = read();
+  cache.set(key, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    if (cache.get(key) === pending) cache.delete(key);
+    throw error;
+  }
+}
+
+function invalidateDraftQueryCache(database: SQLiteDatabase) {
+  draftQueryCaches.delete(database);
+}
+
+function invalidateCalendarQueryCache(database: SQLiteDatabase) {
+  calendarQueryCaches.delete(database);
+}
+
 export async function initializeDatabase(database: SQLiteDatabase) {
   await database.execAsync(`
     PRAGMA journal_mode = WAL;
@@ -60,10 +94,14 @@ export async function initializeDatabase(database: SQLiteDatabase) {
 }
 
 export async function getDrafts(database: SQLiteDatabase, ownerUserId?: string): Promise<ReportDraft[]> {
-  const rows = ownerUserId
-    ? await database.getAllAsync<{ data: string }>('SELECT data FROM drafts WHERE owner_user_id=? ORDER BY updated_at DESC', ownerUserId)
-    : await database.getAllAsync<{ data: string }>('SELECT data FROM drafts ORDER BY updated_at DESC');
-  return rows.map((row) => JSON.parse(row.data) as ReportDraft);
+  const cache = getQueryCache(database, draftQueryCaches);
+  const key = ownerUserId ?? '__all__';
+  return readCached(cache, key, async () => {
+    const rows = ownerUserId
+      ? await database.getAllAsync<{ data: string }>('SELECT data FROM drafts WHERE owner_user_id=? ORDER BY updated_at DESC', ownerUserId)
+      : await database.getAllAsync<{ data: string }>('SELECT data FROM drafts ORDER BY updated_at DESC');
+    return rows.map((row) => JSON.parse(row.data) as ReportDraft);
+  });
 }
 
 export async function getDraft(database: SQLiteDatabase, id: string, ownerUserId?: string): Promise<ReportDraft | null> {
@@ -85,6 +123,7 @@ export async function saveDraft(database: SQLiteDatabase, draft: ReportDraft, op
     isComplete(updated) ? 1 : 0,
     JSON.stringify(updated),
   );
+  invalidateDraftQueryCache(database);
   if (options.markDirty !== false) {
     await database.runAsync(`INSERT INTO sync_meta (draft_id, sync_state) VALUES (?, 'dirty')
       ON CONFLICT(draft_id) DO UPDATE SET sync_state=CASE WHEN sync_meta.sync_state='conflict' THEN 'conflict' ELSE 'dirty' END`, updated.id);
@@ -94,15 +133,20 @@ export async function saveDraft(database: SQLiteDatabase, draft: ReportDraft, op
 
 export async function removeDraft(database: SQLiteDatabase, id: string) {
   await database.runAsync('DELETE FROM drafts WHERE id = ?', id);
+  invalidateDraftQueryCache(database);
   await database.runAsync('DELETE FROM sync_meta WHERE draft_id = ?', id);
   await database.runAsync('DELETE FROM local_conflicts WHERE draft_id = ?', id);
 }
 
 export async function getCalendarEntries(database: SQLiteDatabase, ownerUserId?: string): Promise<CalendarEntry[]> {
-  const rows = ownerUserId
-    ? await database.getAllAsync<{ data: string }>('SELECT data FROM calendar_entries WHERE owner_user_id=? ORDER BY updated_at DESC', ownerUserId)
-    : await database.getAllAsync<{ data: string }>('SELECT data FROM calendar_entries ORDER BY updated_at DESC');
-  return rows.map((row) => JSON.parse(row.data) as CalendarEntry);
+  const cache = getQueryCache(database, calendarQueryCaches);
+  const key = ownerUserId ?? '__all__';
+  return readCached(cache, key, async () => {
+    const rows = ownerUserId
+      ? await database.getAllAsync<{ data: string }>('SELECT data FROM calendar_entries WHERE owner_user_id=? ORDER BY updated_at DESC', ownerUserId)
+      : await database.getAllAsync<{ data: string }>('SELECT data FROM calendar_entries ORDER BY updated_at DESC');
+    return rows.map((row) => JSON.parse(row.data) as CalendarEntry);
+  });
 }
 
 export async function saveCalendarEntry(database: SQLiteDatabase, entry: CalendarEntry, options: { markDirty?: boolean } = {}) {
@@ -111,6 +155,7 @@ export async function saveCalendarEntry(database: SQLiteDatabase, entry: Calenda
     ON CONFLICT(id) DO UPDATE SET owner_user_id=excluded.owner_user_id,updated_at=excluded.updated_at,
     sync_state=excluded.sync_state,data=excluded.data`, updated.id, updated.ownerUserId, updated.updatedAt,
   options.markDirty === false ? 'clean' : 'dirty', JSON.stringify(updated));
+  invalidateCalendarQueryCache(database);
   return updated;
 }
 
@@ -177,6 +222,7 @@ export async function clearCachedSessionUser(database: SQLiteDatabase) {
 export async function claimUnownedDrafts(database: SQLiteDatabase, userId: string) {
   await database.runAsync('UPDATE drafts SET owner_user_id=? WHERE owner_user_id IS NULL', userId);
   await database.runAsync('UPDATE sync_meta SET owner_user_id=? WHERE owner_user_id IS NULL', userId);
+  invalidateDraftQueryCache(database);
 }
 
 export async function getSyncMetas(database: SQLiteDatabase): Promise<Record<string, SyncMeta>> {

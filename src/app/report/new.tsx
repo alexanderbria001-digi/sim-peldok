@@ -22,12 +22,12 @@ export default function NewReportScreen() {
         const draft = await saveDraft(database, newReport(profile), { ownerUserId: user?.id });
         if (active) {
           showToast('Draft laporan baru dibuat. Lengkapi isian wajib sebelum ekspor.', 'info');
-          router.replace(`/report/${draft.id}`);
+          router.replace({ pathname: '/report/[id]', params: { id: draft.id, type: 'perjadin' } });
         }
       } catch (error) {
         if (active) {
           showToast(`Draft baru belum dapat dibuat. ${error instanceof Error ? error.message : 'Coba kembali.'}`, 'error');
-          router.replace('/');
+          router.replace({ pathname: '/', params: { type: 'perjadin' } });
         }
       }
     })();
