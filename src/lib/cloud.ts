@@ -24,7 +24,7 @@ import {
 } from 'firebase/firestore';
 import { deleteApp } from 'firebase/app';
 import { auth, createSecondaryFirebaseApp, createTemporaryPassword, db, emailActionUrl, firebaseConfigured } from './firebase';
-import { isPastDeadline, nationalHolidaySeed, reportDateToIso, reportDeadline } from './business-days';
+import { effectiveDraftDeadline, isPastDeadline, nationalHolidaySeed, reportDateToIso } from './business-days';
 import { isComplete, type EmployeeProfile, type ReportDraft } from './report';
 import type { CalendarEntry } from './calendar';
 import type { LocalConflict, SessionUser } from './local/sqlite';
@@ -254,10 +254,13 @@ function actorType(actor: SessionUser) {
   return actor.role === 'admin' ? 'admin' : 'employee';
 }
 
-function remoteDraft(id: string, record: DraftRecord): RemoteDraft {
+function remoteDraft(id: string, record: DraftRecord, holidays?: Set<string>): RemoteDraft {
   return {
     id, ownerUserId: record.owner_user_id, data: record.data, version: Number(record.version), isComplete: Boolean(record.is_complete),
-    hidden: Boolean(record.hidden), restoreRequested: Boolean(record.restore_requested), deadlineDate: record.deadline_date ?? null,
+    hidden: Boolean(record.hidden), restoreRequested: Boolean(record.restore_requested),
+    deadlineDate: holidays && record.restored_at
+      ? effectiveDraftDeadline(record.data.tripEnd, record.restored_at, holidays) ?? record.deadline_date ?? null
+      : record.deadline_date ?? null,
     updatedAt: record.updated_at ?? '',
   };
 }
@@ -267,7 +270,7 @@ async function hideExpiredDraft(draftRef: ReturnType<typeof doc>, actor: Session
   if (!existing.exists()) return false;
   const record = existing.data() as DraftRecord;
   if (record.hidden || record.is_complete) return false;
-  const deadline = reportDeadline(record.data.tripEnd, holidays, 3);
+  const deadline = effectiveDraftDeadline(record.data.tripEnd, record.restored_at, holidays);
   if (!deadline || !isPastDeadline(deadline)) return false;
   const now = timestamp();
   const auditRef = newAuditRef();
@@ -288,7 +291,7 @@ export async function listCloudDrafts(actor: SessionUser): Promise<RemoteDraft[]
   const holidays = await currentHolidayDates();
   for (const item of result.docs) await hideExpiredDraft(doc(db, 'drafts', item.id), actor, holidays);
   if (result.docs.length) result = await getDocsFromServer(request);
-  return result.docs.map((item) => remoteDraft(item.id, item.data() as DraftRecord)).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  return result.docs.map((item) => remoteDraft(item.id, item.data() as DraftRecord, holidays)).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
 async function listOwnerProfiles(ids: string[]) {
@@ -316,14 +319,15 @@ export async function listAdminDrafts(actor: SessionUser): Promise<AdminDraft[]>
 
 function draftDocument(report: ReportDraft, ownerId: string, actor: SessionUser, version: number, previous: Partial<DraftRecord>, now: string, auditId: string, holidays: Set<string>) {
   const tripEndDate = reportDateToIso(report.tripEnd);
-  const deadline = tripEndDate ? reportDeadline(report.tripEnd, holidays, 3) : null;
+  const restoredAt = actor.role === 'admin' && previous.hidden ? now : previous.restored_at ?? null;
+  const deadline = effectiveDraftDeadline(report.tripEnd, restoredAt, holidays);
   const remainsHidden = Boolean(previous.hidden && actor.role !== 'admin');
   return {
     id: report.id, owner_user_id: ownerId, data: report, version,
     is_complete: isComplete(report), trip_end_date: tripEndDate, deadline_date: deadline,
     hidden: remainsHidden, hidden_at: remainsHidden ? previous.hidden_at ?? now : null,
     restore_requested: remainsHidden ? Boolean(previous.restore_requested) : false,
-    restored_at: actor.role === 'admin' && previous.hidden ? now : previous.restored_at ?? null,
+    restored_at: restoredAt,
     updated_by_user_id: actor.id, created_at: previous.created_at ?? now, updated_at: now,
     last_version_id: versionId(version), last_audit_id: auditId,
   };

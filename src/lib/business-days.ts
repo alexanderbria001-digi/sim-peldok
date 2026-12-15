@@ -38,6 +38,16 @@ export function reportDeadline(tripEnd: string, holidays: Iterable<string>, days
   return date ? addBusinessDays(isoDate(date), days, holidays) : null;
 }
 
+export function effectiveDraftDeadline(tripEnd: string, restoredAt: string | null | undefined, holidays: Iterable<string>) {
+  const calendar = new Set(holidays);
+  const original = reportDeadline(tripEnd, calendar);
+  if (!restoredAt) return original;
+  const restored = new Date(restoredAt);
+  if (Number.isNaN(restored.getTime())) return original;
+  const recovery = addBusinessDays(todayInJakarta(restored), 3, calendar);
+  return original && (!recovery || original > recovery) ? original : recovery;
+}
+
 export function isPastDeadline(deadline: string | null, now = new Date()) {
   return Boolean(deadline && todayInJakarta(now) > deadline);
 }
