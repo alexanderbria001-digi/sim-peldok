@@ -260,15 +260,22 @@ service cloud.firestore {
                 && request.resource.data.restored_at == resource.data.restored_at
                 && request.resource.data.updated_by_user_id == resource.data.updated_by_user_id
                 && auditHasAction(request.resource.data.last_audit_id, 'draft.restore_requested'))
-              || (adminUser()
-                && resource.data.hidden
-                && request.resource.data.hidden == false
-                && request.resource.data.hidden_at == null
-                && request.resource.data.restore_requested == false
-                && request.resource.data.restored_at is string
-                && request.resource.data.updated_by_user_id == request.auth.uid
-                && auditHasAction(request.resource.data.last_audit_id, 'draft.restored_by_admin'))
             ))
+          || (adminUser()
+            && resource.data.hidden
+            && request.resource.data.hidden == false
+            && request.resource.data.hidden_at == null
+            && request.resource.data.restore_requested == false
+            && request.resource.data.restored_at is string
+            && request.resource.data.updated_by_user_id == request.auth.uid
+            && request.resource.data.version == resource.data.version
+            && request.resource.data.data == resource.data.data
+            && request.resource.data.last_version_id == resource.data.last_version_id
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'hidden', 'hidden_at', 'restore_requested', 'restored_at',
+              'updated_at', 'updated_by_user_id', 'last_audit_id'
+            ])
+            && auditHasAction(request.resource.data.last_audit_id, 'draft.restored_by_admin'))
         );
 
       allow delete: if adminUser();
