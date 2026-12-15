@@ -492,21 +492,23 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
           title={`Rincian kegiatan${group.dateLabel ? ` · ${group.dateLabel}` : ''}`}
           description="Semua kegiatan pada tanggal ini berada dalam satu blok."
         >
-          <Field
-            fullWidth
-            label="Tanggal blok kegiatan"
-            required
-            dateFormat="report"
-            disabled={duration === 1}
-            value={duration === 1 ? formatDate(groupDate || draft.tripStart) : groupDate}
-            onChangeText={(value) => updateActivityGroupDate(groupActivityIds, value)}
-            isDateMarked={isCalendarDateMarked}
-            hint={duration === 1
-              ? 'Otomatis mengikuti tanggal mulai perjadin.'
-              : duration && duration > 1
-                ? 'Mengubah tanggal akan memindahkan semua kegiatan dalam blok ini.'
-                : 'Isi periode perjadin untuk mengatur blok tanggal otomatis.'}
-          />
+          <View style={styles.activityGroupDateRow}>
+            <Field
+              fullWidth
+              label="Tanggal blok kegiatan"
+              required
+              dateFormat="report"
+              disabled={duration === 1}
+              value={duration === 1 ? formatDate(groupDate || draft.tripStart) : groupDate}
+              onChangeText={(value) => updateActivityGroupDate(groupActivityIds, value)}
+              isDateMarked={isCalendarDateMarked}
+              hint={duration === 1
+                ? 'Otomatis mengikuti tanggal mulai perjadin.'
+                : duration && duration > 1
+                  ? 'Mengubah tanggal akan memindahkan semua kegiatan dalam blok ini.'
+                  : 'Isi periode perjadin untuk mengatur blok tanggal otomatis.'}
+            />
+          </View>
           {group.activities.map((activity, groupActivityIndex) => {
             const activityIndex = draft.activities.findIndex((item) => item.id === activity.id);
             const canDelete = group.activities.length > 1 || (activityGroups.length === 1 && draft.activities.length > 1);
@@ -693,6 +695,7 @@ const styles = StyleSheet.create({
   editorOverviewGrid: { flexDirection: 'column', gap: 0 }, editorOverviewGridWide: { flexDirection: 'column', alignItems: 'stretch', gap: 14 }, identitySectionWide: { width: '100%', minWidth: 0 }, tripSectionWide: { width: '100%', minWidth: 0 },
   choiceRow: { flexDirection: 'row', gap: 9, marginBottom: 12 }, activityTypeChoiceRow: { flexWrap: 'wrap' }, activityTypeChoice: { flex: 0, flexBasis: '48%' }, choiceColumn: { flexDirection: 'column' }, choice: { minHeight: 52, flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 10, flexDirection: 'row', gap: 9, alignItems: 'center' }, choiceCompact: { flex: 0, width: '100%' }, choiceActive: { borderColor: colors.blue, backgroundColor: colors.blueSoft }, radio: { width: 16, height: 16, borderRadius: 8, borderWidth: 1.5, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }, radioActive: { borderColor: colors.blue }, radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.blue }, choiceTitle: { color: colors.muted, fontSize: 12, fontWeight: '500' }, choiceTitleActive: { color: colors.blue }, choiceSubtitle: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 }, inlineNote: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: colors.surfaceMuted, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 4, marginBottom: 11 }, inlineNoteText: { color: colors.muted, fontSize: 11, flex: 1 }, inlineLinkTouch: { minHeight: 44, justifyContent: 'center', paddingLeft: 10 }, inlineLink: { color: colors.blue, fontWeight: '500', fontSize: 11 },
   formGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, field: { flexGrow: 1, flexBasis: '47%', minWidth: 180, marginBottom: 2 }, fieldFullWidth: { flexBasis: '100%', minWidth: 0 }, activityTypeField: { flexBasis: '100%', minWidth: 0 }, formPeriodGroup: { flexGrow: 1, flexBasis: '100%', minWidth: 0 }, formPeriodBreak: { flexBasis: '100%', height: 0 }, fieldLabel: { color: colors.ink, fontSize: 14, fontWeight: '600', marginBottom: 7 }, required: { color: colors.danger }, input: { minHeight: 50, borderWidth: 1.5, borderColor: colors.line, borderRadius: 11, paddingHorizontal: 13, paddingVertical: 10, color: colors.ink, fontSize: 15, backgroundColor: colors.surface }, inputDisabled: { backgroundColor: colors.surfaceMuted, borderColor: colors.blueLine, color: colors.ink }, textArea: { minHeight: 96, paddingTop: 12 }, hint: { color: colors.muted, fontSize: 11, marginTop: 5, lineHeight: 16 }, datePair: { flexGrow: 1, flexBasis: '100%', flexDirection: 'row', gap: 10 }, pairColumn: { flexDirection: 'column' }, datePairWide: { flexBasis: '100%' }, durationBox: { minWidth: 180, flexGrow: 1, flexBasis: '47%', borderWidth: 1, borderColor: colors.blueLine, borderRadius: 9, backgroundColor: colors.blueSoft, padding: 10, justifyContent: 'center' }, durationLabel: { color: colors.muted, fontSize: 10, fontWeight: '500' }, durationValue: { color: colors.blueDeep, fontSize: 13, fontWeight: '600', marginTop: 3 }, durationHint: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 },
+  activityGroupDateRow: { flexDirection: 'row', marginBottom: 10 },
   activityCard: { borderWidth: 1.5, borderColor: colors.line, borderLeftWidth: 4, borderLeftColor: colors.blueLine, borderRadius: 15, padding: 16, marginBottom: 14, backgroundColor: colors.surface, ...shadows.card, ...(Platform.OS !== 'web' ? glassSurface : {}) }, activityCardSmallPhone: { padding: 11, borderRadius: 12 }, activityHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 11 }, activityNumber: { width: 27, height: 27, borderRadius: 4, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' }, activityNumberText: { color: colors.blueDeep, fontSize: 11, fontWeight: '600' }, activityHeading: { flex: 1, minWidth: 0 }, activityTitle: { color: colors.inkSoft, fontSize: 12, fontWeight: '500' }, activitySubtitle: { color: colors.mutedSoft, fontSize: 10, marginTop: 3 }, removeActivity: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }, removeText: { color: colors.danger, fontSize: 11, fontWeight: '500' }, timePair: { flexDirection: 'row', gap: 8, flexGrow: 1, flexBasis: '100%' }, timePairWide: { flexBasis: '100%' }, addActivity: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 2, borderColor: colors.accent }, addText: { color: colors.accent, fontSize: 14, fontWeight: '500' },
   signaturePreview: { marginTop: 13, backgroundColor: colors.surfaceMuted, borderRadius: 8, padding: 11 }, signatureLabel: { color: colors.mutedSoft, fontSize: 10, fontWeight: '600', letterSpacing: 0.7 }, signatureName: { color: colors.inkSoft, fontSize: 12, fontWeight: '500', marginTop: 6 }, signatureNip: { color: colors.mutedSoft, fontSize: 11, marginTop: 3 },
   photoToolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
