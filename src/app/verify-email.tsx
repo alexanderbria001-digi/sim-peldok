@@ -1,10 +1,7 @@
-import { InteractivePressable as Pressable } from '../components/interactive-pressable';
-import { colors } from '../lib/theme';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 
-import { AppText as Text } from '../components/app-text';
-import { AuthButton, AuthFrame, AuthMessage } from '../components/auth';
+import { AuthBackToLogin, AuthButton, AuthFrame, AuthMessage } from '../components/auth';
 import { useToast } from '../components/toast';
 import { firebaseErrorMessage, useSession } from '../lib/session';
 
@@ -26,6 +23,6 @@ export default function VerifyEmailScreen() {
   return <AuthFrame eyebrow="VERIFIKASI EMAIL" title="Verifikasi alamat email" description="Tautan verifikasi hanya dapat digunakan sekali.">
     <AuthMessage kind={error ? 'error' : 'success'}>{message}</AuthMessage>
     <AuthButton label={busy ? 'Memverifikasi…' : 'Coba verifikasi lagi'} disabled={busy || !params.oobCode} onPress={() => void verify()} secondary />
-    <Link href="/login" asChild><Pressable style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingTop: 8 }}><Text style={{ color: colors.accent, fontSize: 12, fontWeight: '500' }}>← Kembali ke masuk</Text></Pressable></Link>
+    <AuthBackToLogin />
   </AuthFrame>;
 }

@@ -1,6 +1,7 @@
 export const colors = {
   page: '#BCE7DF',
   surface: '#FFFFFF',
+  onHeroMuted: '#E7EEFF',
   surfaceMuted: '#F0F8F6',
   surfaceTint: '#E6F5F3',
   accent: '#06AA93',

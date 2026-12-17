@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { InteractivePressable as Pressable } from './interactive-pressable';
 import { useState, type ReactNode } from 'react';
 import { Platform, ScrollView, StyleSheet, View, useWindowDimensions, type TextInputProps } from 'react-native';
@@ -69,7 +70,17 @@ export function AuthMessage({ children, kind = 'info' }: { children: ReactNode; 
   </View>;
 }
 
+export function AuthBackToLogin() {
+  return <Link href="/login" asChild>
+    <Pressable style={styles.backToLogin}>
+      <Text style={styles.backToLoginText}>← Kembali ke masuk</Text>
+    </Pressable>
+  </Link>;
+}
+
 const styles = StyleSheet.create({
+  backToLogin: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingTop: 8 },
+  backToLoginText: { color: colors.accent, fontSize: 12, fontWeight: '500' },
   page: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 28, backgroundColor: colors.page },
   pageSmallPhone: { paddingHorizontal: 14, paddingVertical: 20 },
   scrollWeb: { backgroundColor: colors.page, ...pageBackground },

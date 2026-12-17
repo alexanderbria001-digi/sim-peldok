@@ -54,12 +54,51 @@ function parseTime(value: string) {
   return hours <= 23 && minutes <= 59 ? { hours, minutes } : null;
 }
 
+function formatTime(hours: number, minutes: number) {
+  return `${String(hours).padStart(2, '0')}.${String(minutes).padStart(2, '0')}`;
+}
+
+function parseManualPart(value: string, maximum: number) {
+  if (!/^\d{1,2}$/.test(value)) return null;
+  const parsed = Number(value);
+  return parsed <= maximum ? parsed : null;
+}
+
 export function TimePickerField({ value, onChangeText, accessibilityLabel }: TimePickerFieldProps) {
   const [webOpenPart, setWebOpenPart] = useState<WebTimePart | null>(null);
   const [webMenuAnchor, setWebMenuAnchor] = useState<WebMenuAnchor>({ top: 0, left: 0, width: 132 });
   const [webMenuElement, setWebMenuElement] = useState<HTMLDivElement | null>(null);
+  const [webMenuContainerElement, setWebMenuContainerElement] = useState<HTMLDivElement | null>(null);
+  const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null);
   const selectedTime = parseTime(value);
+  const [manualHoursOverride, setManualHoursOverride] = useState<string | null>(null);
+  const [manualMinutesOverride, setManualMinutesOverride] = useState<string | null>(null);
+  const manualHours = manualHoursOverride ?? (selectedTime ? String(selectedTime.hours).padStart(2, '0') : '');
+  const manualMinutes = manualMinutesOverride ?? (selectedTime ? String(selectedTime.minutes).padStart(2, '0') : '');
   const selectedMenuValue = webOpenPart === 'hours' ? selectedTime?.hours ?? 0 : selectedTime?.minutes ?? 0;
+
+  const applyValue = (hours: number, minutes: number) => {
+    const nextValue = formatTime(hours, minutes);
+    setManualHoursOverride(null);
+    setManualMinutesOverride(null);
+    onChangeText(nextValue);
+  };
+
+  const updateManualPart = (part: WebTimePart, text: string) => {
+    if (!/^\d{0,2}$/.test(text)) return;
+    if (part === 'hours') setManualHoursOverride(text);
+    else setManualMinutesOverride(text);
+    const parsed = parseManualPart(text, part === 'hours' ? 23 : 59);
+    if (parsed === null) return;
+    const hours = part === 'hours' ? parsed : selectedTime?.hours ?? 0;
+    const minutes = part === 'minutes' ? parsed : selectedTime?.minutes ?? 0;
+    onChangeText(formatTime(hours, minutes));
+  };
+
+  const normalizeManualPart = (part: WebTimePart) => {
+    if (part === 'hours') setManualHoursOverride(null);
+    else setManualMinutesOverride(null);
+  };
 
   useEffect(() => {
     if (!webOpenPart || !webMenuElement) return;
@@ -72,12 +111,21 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
     return () => window.cancelAnimationFrame(frame);
   }, [selectedMenuValue, webMenuElement, webOpenPart]);
 
-  const openDropdown = (part: WebTimePart, event: MouseEvent<HTMLButtonElement>) => {
-    if (webOpenPart === part) {
+  useEffect(() => {
+    if (!webOpenPart) return;
+    const closeWhenClickedAway = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (rootElement?.contains(target) || webMenuContainerElement?.contains(target)) return;
       setWebOpenPart(null);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
+    };
+    document.addEventListener('pointerdown', closeWhenClickedAway);
+    return () => document.removeEventListener('pointerdown', closeWhenClickedAway);
+  }, [rootElement, webMenuContainerElement, webOpenPart]);
+
+  const openDropdown = (part: WebTimePart, target: HTMLElement) => {
+    if (webOpenPart === part) return;
+    const rect = target.getBoundingClientRect();
     const width = Math.max(124, rect.width);
     const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
     const fitsBelow = window.innerHeight - rect.bottom >= WEB_MENU_HEIGHT + 16;
@@ -100,22 +148,36 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
     padding: '5px 7px',
     backgroundColor: colors.surface,
   };
-  const triggerStyle = (part: WebTimePart): CSSProperties => ({
+  const segmentStyle: CSSProperties = {
     boxSizing: 'border-box',
-    appearance: 'none',
     display: 'flex',
-    flex: 1,
     flexDirection: 'column',
     justifyContent: 'center',
+    flex: 1,
     minWidth: 0,
     minHeight: 40,
-    border: 0,
+    gap: 2,
     borderRadius: 7,
-    padding: '2px 9px',
-    backgroundColor: webOpenPart === part ? colors.blueSoft : 'transparent',
-    textAlign: 'left',
-    cursor: 'pointer',
-  });
+    padding: '2px 6px',
+    backgroundColor: 'transparent',
+  };
+  const manualInputStyle: CSSProperties = {
+    boxSizing: 'border-box',
+    width: '100%',
+    minWidth: 0,
+    height: 32,
+    border: `1px solid ${colors.blueLine}`,
+    borderRadius: 7,
+    padding: '2px 5px',
+    color: colors.ink,
+    backgroundColor: colors.surface,
+    fontFamily: 'InterVariable, sans-serif',
+    fontSize: 15,
+    fontWeight: 600,
+    fontVariantNumeric: 'tabular-nums',
+    textAlign: 'center',
+    outlineColor: colors.blue,
+  };
   const segmentLabelStyle: CSSProperties = {
     color: colors.mutedSoft,
     fontFamily: 'InterVariable, sans-serif',
@@ -124,31 +186,33 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
     letterSpacing: '0.08em',
     lineHeight: '12px',
   };
-  const displayedTimeStyle: CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    color: colors.ink,
-    fontFamily: 'InterVariable, sans-serif',
-    fontSize: 16,
-    fontWeight: 600,
-    fontVariantNumeric: 'tabular-nums',
-  };
-  const formatTime = (hours: number, minutes: number) =>
-    `${String(hours).padStart(2, '0')}.${String(minutes).padStart(2, '0')}`;
-  const partButton = (part: WebTimePart, label: string, currentValue: number | undefined) => createElement(InteractiveHtmlButton, {
-    type: 'button',
-    'aria-label': `${accessibilityLabel}, pilih ${label.toLowerCase()}`,
-    'aria-haspopup': 'listbox',
-    'aria-expanded': webOpenPart === part,
-    onClick: (event: MouseEvent<HTMLButtonElement>) => openDropdown(part, event),
-    style: triggerStyle(part),
-  },
-  createElement('span', { style: segmentLabelStyle }, label),
-  createElement('span', { style: displayedTimeStyle },
-    createElement('span', null, currentValue === undefined ? '--' : String(currentValue).padStart(2, '0')),
-    createElement('span', { 'aria-hidden': true, style: { color: colors.mutedSoft, fontSize: 12 } }, '⌄')));
+  const partField = (part: WebTimePart, label: string, manualValue: string) => createElement('div', { style: segmentStyle },
+    createElement('span', { style: segmentLabelStyle }, label),
+    createElement('input', {
+        type: 'text',
+        inputMode: 'numeric',
+        pattern: '[0-9]*',
+        maxLength: 2,
+        value: manualValue,
+        placeholder: '00',
+        'aria-label': `${accessibilityLabel}, input ${label.toLowerCase()}`,
+        'aria-invalid': manualValue !== '' && parseManualPart(manualValue, part === 'hours' ? 23 : 59) === null,
+        'aria-haspopup': 'listbox',
+        'aria-expanded': webOpenPart === part,
+        onChange: (event: { currentTarget: HTMLInputElement }) => updateManualPart(part, event.currentTarget.value),
+        onFocus: (event: { currentTarget: HTMLInputElement }) => {
+          event.currentTarget.select();
+          openDropdown(part, event.currentTarget);
+        },
+        onClick: (event: MouseEvent<HTMLInputElement>) => openDropdown(part, event.currentTarget),
+        onBlur: () => normalizeManualPart(part),
+        style: {
+          ...manualInputStyle,
+          backgroundColor: webOpenPart === part ? colors.blueSoft : colors.surface,
+          cursor: 'text',
+          borderColor: manualValue !== '' && parseManualPart(manualValue, part === 'hours' ? 23 : 59) === null ? colors.danger : colors.blueLine,
+        },
+      }));
 
   const dropdownItems: ReturnType<typeof createElement>[] = [];
   if (webOpenPart) {
@@ -168,7 +232,7 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
           onClick: () => {
             const nextHours = webOpenPart === 'hours' ? item : selectedHours;
             const nextMinutes = webOpenPart === 'minutes' ? item : selectedMinutes;
-            onChangeText(formatTime(nextHours, nextMinutes));
+            applyValue(nextHours, nextMinutes);
             setWebOpenPart(null);
           },
           style: {
@@ -202,13 +266,8 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
     else if (list.scrollTop + list.clientHeight > list.scrollHeight - cycleHeight) list.scrollTop -= cycleHeight * 2;
   };
 
-  const menuPortal = webOpenPart && typeof document !== 'undefined' ? createPortal(createElement('div', null,
-    createElement('div', {
-      'aria-hidden': true,
-      onClick: () => setWebOpenPart(null),
-      style: { position: 'fixed', zIndex: 10000, inset: 0, backgroundColor: 'transparent' },
-    }),
-    createElement('div', {
+  const menuPortal = webOpenPart && typeof document !== 'undefined' ? createPortal(createElement('div', {
+      ref: setWebMenuContainerElement,
       style: {
         position: 'fixed',
         zIndex: 10001,
@@ -264,18 +323,19 @@ export function TimePickerField({ value, onChangeText, accessibilityLabel }: Tim
         pointerEvents: 'none',
         background: 'linear-gradient(to top, rgba(255,255,255,1), rgba(255,255,255,0))',
       },
-    }))), document.body) : null;
+    })), document.body) : null;
 
   return createElement('div', {
+    ref: setRootElement,
     role: 'group',
     'aria-label': accessibilityLabel,
     style: { position: 'relative' },
   }, createElement('div', { style: pickerStyle },
-    partButton('hours', 'JAM', selectedTime?.hours),
+    partField('hours', 'JAM', manualHours),
     createElement('div', {
       'aria-hidden': true,
       style: { width: 1, height: 30, backgroundColor: colors.blueLine, flexShrink: 0 },
     }),
-    partButton('minutes', 'MENIT', selectedTime?.minutes)),
+    partField('minutes', 'MENIT', manualMinutes)),
   menuPortal);
 }

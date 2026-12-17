@@ -1,10 +1,6 @@
-import { InteractivePressable as Pressable } from '../components/interactive-pressable';
-import { colors } from '../lib/theme';
 import { useState } from 'react';
-import { Link } from 'expo-router';
 
-import { AppText as Text } from '../components/app-text';
-import { AuthButton, AuthField, AuthFrame, AuthMessage } from '../components/auth';
+import { AuthBackToLogin, AuthButton, AuthField, AuthFrame, AuthMessage } from '../components/auth';
 import { useToast } from '../components/toast';
 import { firebaseErrorMessage, useSession } from '../lib/session';
 
@@ -23,6 +19,6 @@ export default function ForgotPasswordScreen() {
     {message ? <AuthMessage kind={error ? 'error' : 'success'}>{message}</AuthMessage> : null}
     <AuthField label="Email pemulihan" placeholder="nama@kantor.go.id" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" />
     <AuthButton label={busy ? 'Mengirim…' : 'Kirim tautan reset'} disabled={busy} onPress={() => void submit()} />
-    <Link href="/login" asChild><Pressable style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingTop: 8 }}><Text style={{ color: colors.accent, fontSize: 12, fontWeight: '500' }}>← Kembali ke masuk</Text></Pressable></Link>
+    <AuthBackToLogin />
   </AuthFrame>;
 }
