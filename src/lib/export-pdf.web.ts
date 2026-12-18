@@ -1,7 +1,7 @@
 import * as pdfMake from 'pdfmake/build/pdfmake';
 import * as pdfFonts from 'pdfmake/build/vfs_fonts';
 import type { Content, TDocumentDefinitions, TableCell } from 'pdfmake/interfaces';
-import { documentationLayout, documentationPhotoPages } from './documentation';
+import { documentationLayout, documentationPhotoBounds, documentationPhotoPages } from './documentation';
 import { createReportWorkbookLayout, getPdfOrientation, getSignatureBlockWidthPoints, outputFilename, type ReportDraft, type ReportWorkbookLayout } from './report';
 
 type PdfCell = TableCell;
@@ -130,7 +130,7 @@ function makeActivityRows(layout: ReportWorkbookLayout): PdfCell[][] {
 type PdfPageCapture = { totalPages: number; pagesById: Map<string, number[]> };
 
 function createDocumentationSections(photoPages: ReturnType<typeof documentationPhotoPages>): Content[] {
-  const { margin, photoWidth, singlePhotoHeight, pairedPhotoHeight, photoGap, title, titleFontSize, titleLineHeight, titleGapLines } = documentationLayout;
+  const { margin, photoGap, title, titleFontSize, titleLineHeight, titleGapLines } = documentationLayout;
   return photoPages.map((photos) => ({
     pageSize: 'A4',
     pageOrientation: 'portrait',
@@ -143,12 +143,15 @@ function createDocumentationSections(photoPages: ReturnType<typeof documentation
         fontSize: titleFontSize,
         margin: [0, 0, 0, titleLineHeight * titleGapLines],
       },
-      ...photos.map((photo, index): Content => ({
-        image: `data:image/jpeg;base64,${photo.base64}`,
-        alignment: 'center',
-        fit: [photoWidth, photos.length === 1 ? singlePhotoHeight : pairedPhotoHeight],
-        margin: [0, index === 0 ? 0 : photoGap, 0, 0],
-      })),
+      ...photos.map((photo, index): Content => {
+        const bounds = documentationPhotoBounds(photo, photos.length);
+        return {
+          image: `data:image/jpeg;base64,${photo.base64}`,
+          alignment: 'center',
+          fit: [bounds.width, bounds.height],
+          margin: [0, index === 0 ? 0 : photoGap, 0, 0],
+        };
+      }),
     ],
   }));
 }

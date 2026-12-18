@@ -49,6 +49,18 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
   const compact = width < 480;
   const smallPhone = width < 400;
 
+  const isWebOffline = () => Platform.OS === 'web'
+    && (globalThis as typeof globalThis & { navigator?: { onLine?: boolean } }).navigator?.onLine === false;
+
+  const isConnectionRelatedExportError = (error: unknown) => {
+    if (isWebOffline()) return true;
+    if (Platform.OS !== 'web') return false;
+    const detail = error instanceof Error ? error.message : String(error ?? '');
+    return /loading (?:module|chunk)|failed to fetch|networkerror|network request failed|err_internet_disconnected|load failed/i.test(detail);
+  };
+
+  const offlineExportMessage = (draftSaved: boolean) => `Tidak ada koneksi internet, jadi dokumen belum dapat disiapkan. ${draftSaved ? 'Draft terbaru sudah tersimpan di perangkat.' : 'Simpan draft sebelum meninggalkan halaman.'} Hubungkan perangkat ke internet, lalu coba unduh kembali.`;
+
   useEffect(() => {
     if (!startupSettled || !ownerId) return;
     let active = true;
@@ -373,10 +385,12 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
     const exportingConflictVersion = hasConflict && conflictExportEnabled;
     setExporting(kind);
     setMessage('');
+    let draftSavedLocally = false;
     try {
       const reportToExport = exportingConflictVersion
         ? await saveConflictExportDraft(draft)
         : await saveDraft(database, draft, { ownerUserId: session.user?.role === 'employee' ? session.user.id : undefined });
+      draftSavedLocally = true;
       if (session.user && !exportingConflictVersion) {
         const currentMeta = await getSyncMeta(database, reportToExport.id);
         if (currentMeta?.syncState === 'conflict') {
@@ -385,6 +399,13 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
           showToast('Ekspor ditahan karena ada konflik versi. Selesaikan konflik terlebih dahulu.', 'info');
           return;
         }
+      }
+      if (isWebOffline()) {
+        setDraft(reportToExport);
+        setSavedAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+        setMessage('');
+        showToast(offlineExportMessage(draftSavedLocally), 'error');
+        return;
       }
       let pdfDelivery: 'downloaded' | 'shared' | 'saved' | null = null;
       if (kind === 'pdf') pdfDelivery = await exportPdf(reportToExport);
@@ -412,6 +433,14 @@ function ReportEditor({ id, conflictId }: { id: string; conflictId?: string }) {
       setMessage('');
       showToast(completionMessage, completionTone);
     } catch (error) {
+      if (isConnectionRelatedExportError(error)) {
+        setMessage('');
+        const connectionMessage = isWebOffline()
+          ? offlineExportMessage(draftSavedLocally)
+          : `SIMPEL-DOK belum dapat menyiapkan unduhan. Periksa koneksi internet, muat ulang halaman, lalu coba lagi.${draftSavedLocally ? ' Draft tersimpan di perangkat.' : ''}`;
+        showToast(connectionMessage, 'error');
+        return;
+      }
       const errorMessage = `Ekspor gagal. ${error instanceof Error ? error.message : 'Silakan coba lagi.'}`;
       setMessage(errorMessage);
       showToast(errorMessage, 'error');

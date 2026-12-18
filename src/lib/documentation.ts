@@ -6,14 +6,22 @@ export const documentationPhotoBudget = 750_000;
 export const documentationLayout = {
   title: 'DOKUMENTASI PENGAWASAN',
   margin: 36,
-  photoWidth: 500,
-  singlePhotoHeight: 600,
-  pairedPhotoHeight: 320,
   photoGap: 16,
   titleFontSize: 11,
   titleLineHeight: 15,
   titleGapLines: 3,
 };
+
+export function documentationPhotoBounds(photo: { width: number; height: number }, photosOnPage: number) {
+  const paired = photosOnPage > 1;
+  if (photo.height > photo.width) {
+    return paired ? { width: 230, height: 300 } : { width: 320, height: 420 };
+  }
+  if (photo.width === photo.height) {
+    return paired ? { width: 300, height: 300 } : { width: 420, height: 420 };
+  }
+  return paired ? { width: 500, height: 280 } : { width: 500, height: 350 };
+}
 
 export function getDocumentationPhotos(report: ReportDraft) {
   const photos = report.documentationPhotos ?? (report.documentationPhoto ? [report.documentationPhoto] : []);

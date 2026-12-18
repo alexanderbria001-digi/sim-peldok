@@ -22,9 +22,9 @@ import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { saveAndroidExport } from './android-downloads';
-import { createReportWorkbookLayout, formatDate, groupActivitiesByDate, outputFilename, type ReportDraft } from './report';
+import { createReportWorkbookLayout, formatDate, groupActivitiesByDate, outputFilename, reportActivityDescription, type ReportDraft } from './report';
 import { reportPhotoUri } from './report-photo';
-import { documentationLayout, documentationPhotoPages } from './documentation';
+import { documentationLayout, documentationPhotoBounds, documentationPhotoPages } from './documentation';
 
 const wordMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const pageWidth = 11_906;
@@ -112,7 +112,7 @@ function buildDocumentationSection(report: ReportDraft): ISectionOptions | null 
   const pages = documentationPhotoPages(report);
   if (!pages.length) return null;
 
-  const { margin, photoWidth, singlePhotoHeight, pairedPhotoHeight, photoGap, title, titleFontSize, titleLineHeight, titleGapLines } = documentationLayout;
+  const { margin, photoGap, title, titleFontSize, titleLineHeight, titleGapLines } = documentationLayout;
   const marginInTwips = margin * 20;
   const pixelsPerPoint = 96 / 72;
   const children: Paragraph[] = [];
@@ -128,9 +128,9 @@ function buildDocumentationSection(report: ReportDraft): ISectionOptions | null 
       widowControl: false,
     }));
 
-    const maxHeight = photos.length === 1 ? singlePhotoHeight : pairedPhotoHeight;
     photos.forEach((photo, index) => {
-      const scale = Math.min(1, photoWidth * pixelsPerPoint / photo.width, maxHeight * pixelsPerPoint / photo.height);
+      const bounds = documentationPhotoBounds(photo, photos.length);
+      const scale = Math.min(1, bounds.width * pixelsPerPoint / photo.width, bounds.height * pixelsPerPoint / photo.height);
       photoNumber += 1;
       const description = `Foto dokumentasi pengawasan ${photoNumber}`;
       children.push(new Paragraph({
@@ -249,7 +249,7 @@ function buildActivityTable(
       rows.push(buildActivityRow([
         '',
         time,
-        activity.description || '-',
+        reportActivityDescription(report, activity).trim() || '-',
         activity.problem.trim() || '-',
         activity.solution.trim() || '-',
       ], columnWidths));
